@@ -322,12 +322,27 @@ class DataService {
   }
 
   onAuthChange(callback) {
-    if (!this.supabase) return () => {};
-    const { data } = this.supabase.auth.onAuthStateChange((_event, session) => {
-      this.user = session?.user || null;
-      callback(this.user);
-    });
-    return () => data.subscription.unsubscribe();
+    if (!this.supabase) return () => { };
+      const { data } = this.supabase.auth.onAuthStateChange((event, session) => {
+        this.user = session?.user || null;
+        callback(this.user, event);
+      });
+      return () => data.subscription.unsubscribe();
+    }
+
+  async resetPassword(email) {
+      if(!this.supabase) throw new Error("Supabase no está configurado.");
+    const redirectTo = `${window.location.origin}${window.location.pathname}`;
+    const { error } = await this.supabase.auth.resetPasswordForEmail(email, { redirectTo });
+    if (error) throw error;
+  }
+
+  async updatePassword(newPassword) {
+    if (!this.supabase) throw new Error("Supabase no está configurado.");
+    const { data, error } = await this.supabase.auth.updateUser({ password: newPassword });
+    if (error) throw error;
+    this.user = data.user || this.user;
+    return this.user;
   }
 
   async signIn(email, password) {

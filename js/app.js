@@ -1,11 +1,11 @@
-import { renderIcon, CATEGORY_ICON_OPTIONS } from "./icons.js?v=9";
+import { renderIcon, CATEGORY_ICON_OPTIONS } from "./icons.js?v=10";
 import {
   dataService,
   getSupabaseConfig,
   saveLocalSupabaseConfig,
   clearLocalSupabaseConfig,
   resetDemoDatabase
-} from "./data-service.js?v=9";
+} from "./data-service.js?v=10";
 
 const MONTHS_ES = [
   "Enero", "Febrero", "Marzo", "Abril", "Mayo", "Junio",
@@ -21,7 +21,8 @@ const state = {
   txCategoryFilter: null,
   txSearch: "",
   txAllHistory: false,
-  authMode: "signin", // signin | signup
+  authMode: "signin", // signin | signup | forgot
+  passwordRecovery: false,
   loading: true,
   lastError: null,
   data: {
@@ -221,55 +222,77 @@ async function refreshData() {
 
 async function boot() {
   try {
+    const isRecoveryHash = window.location.hash.includes("type=recovery");
     await dataService.init();
-    dataService.onAuthChange(async (user) => {
-      if (user) {
-        await refreshData();
-      } else {
+      if (isRecoveryHash && dataService.user) {
+        state.passwordRecovery = true;
+      }
+      dataService.onAuthChange(async (user, event) => {
+        if (event === "PASSWORD_RECOVERY") {
+          state.passwordRecovery = true;
+          state.loading = false;
+          render();
+          return;
+        }
+        if (user) {
+          await refreshData();
+        } else {
+          state.passwordRecovery = false;
+          state.loading = false;
+          render();
+        }
+      });
+      if (dataService.mode === "demo" || dataService.user) {
+        if (state.passwordRecovery) {
+          state.loading = false;
+          render();
+        } else if (dataService.mode === "demo" || dataService.user) {
+          await refreshData();
+        } else {
+          state.loading = false;
+          render();
+        }
+      } catch (err) {
         state.loading = false;
+        showToast(`Error iniciando aplicación: ${err.message}`, "error");
         render();
       }
-    });
-    if (dataService.mode === "demo" || dataService.user) {
-      await refreshData();
-    } else {
-      state.loading = false;
-      render();
     }
-  } catch (err) {
-    state.loading = false;
-    showToast(`Error iniciando aplicación: ${err.message}`, "error");
-    render();
-  }
-}
 
 /* ============================================================================
  * RENDER PRINCIPAL
  * ============================================================================ */
 
 function render() {
-  const app = document.getElementById("app");
-  if (state.loading) {
-    app.innerHTML = `
+        const app = document.getElementById("app");
+        if (state.loading) {
+          app.innerHTML = `
       <div class="boot-loader">
         <div class="spinner"></div>
         <p>Sincronizando datos...</p>
       </div>
     `;
-    return;
-  }
+          return;
+        }
 
-  // Si Supabase está configurado pero el usuario no inició sesión, mostrar Auth
-  if (dataService.mode === "supabase" && !dataService.user) {
-    app.innerHTML = renderAuthScreen();
-    bindAuthScreen();
-    return;
-  }
+        // Si el usuario viene de un enlace de recuperación de contraseña
+        if (dataService.mode === "supabase" && state.passwordRecovery && dataService.user) {
+          app.innerHTML = renderRecoveryScreen();
+          bindRecoveryScreen();
+          return;
+        }
 
-  const balance = getTotalAccountBalance();
-  const isDemo = dataService.mode === "demo";
+        // Si Supabase está configurado pero el usuario no inició sesión, mostrar Auth
+        if (dataService.mode === "supabase" && !dataService.user) {
+          app.innerHTML = renderAuthScreen();
+          bindAuthScreen();
+          return;
+        }
 
-  app.innerHTML = `
+        const balance = getTotalAccountBalance();
+        const isDemo = dataService.mode === "demo";
+
+        app.innerHTML = `
     <header class="top-header">
       <div class="header-bar">
         <button class="header-icon-btn" id="btn-profile" title="Cuenta y sesión">
@@ -282,13 +305,12 @@ function render() {
             <select id="account-filter-select" class="account-select" aria-label="Filtrar por método de pago">
               <option value="all" ${state.selectedMetodoId === "all" ? "selected" : ""}>Todas las cuentas</option>
               ${state.data.metodos_pago
-                .map(
-                  (m) =>
-                    `<option value="${m.id_metodo}" ${
-                      String(state.selectedMetodoId) === String(m.id_metodo) ? "selected" : ""
-                    }>${escapeHtml(m.nombre)}</option>`
-                )
-                .join("")}
+            .map(
+              (m) =>
+                `<option value="${m.id_metodo}" ${String(state.selectedMetodoId) === String(m.id_metodo) ? "selected" : ""
+                }>${escapeHtml(m.nombre)}</option>`
+            )
+            .join("")}
             </select>
             ${renderIcon("chevron-down", 14)}
           </div>
@@ -303,15 +325,14 @@ function render() {
         </button>
       </div>
 
-      ${
-        state.periodMode === "all"
-          ? `<div class="month-row">
+      ${state.periodMode === "all"
+            ? `<div class="month-row">
               <span class="month-pill" style="cursor:default;">
                 ${renderIcon("calendar", 14)}
                 <span>Todo el historial</span>
               </span>
             </div>`
-          : `<div class="month-row">
+            : `<div class="month-row">
               <button class="month-nav-btn" id="btn-prev-month" aria-label="${state.periodMode === "year" ? "Año anterior" : "Mes anterior"}">
                 ${renderIcon("chevron-left", 16)}
               </button>
@@ -324,7 +345,7 @@ function render() {
                 ${renderIcon("chevron-right", 16)}
               </button>
             </div>`
-      }
+          }
 
       <div class="period-switch" role="group" aria-label="Plazo de tiempo">
         <button type="button" class="period-chip ${state.periodMode === "month" ? "active" : ""}" data-period-mode="month">Mes</button>
@@ -333,22 +354,20 @@ function render() {
       </div>
     </header>
 
-    ${
-      isDemo
-        ? `<div class="mode-banner">
+    ${isDemo
+            ? `<div class="mode-banner">
             <span><strong>Modo Demo local:</strong> datos guardados en tu navegador.</span>
             <button type="button" class="mode-banner-btn" id="btn-connect-banner">Conectar Supabase</button>
           </div>`
-        : ""
-    }
+            : ""
+          }
 
-    ${
-      state.lastError
-        ? `<div class="mode-banner" style="background:#fee2e2; border-color:#fca5a5; color:#991b1b;">
+    ${state.lastError
+            ? `<div class="mode-banner" style="background:#fee2e2; border-color:#fca5a5; color:#991b1b;">
             <span><strong>Aviso:</strong> ${escapeHtml(state.lastError)}</span>
           </div>`
-        : ""
-    }
+            : ""
+          }
 
     <main class="main-content" id="main-content">
       ${renderActiveTab()}
@@ -363,43 +382,44 @@ function render() {
     </nav>
   `;
 
-  bindGlobalHeaderAndNav();
-  bindActiveTabEvents();
-}
+        bindGlobalHeaderAndNav();
+        bindActiveTabEvents();
+      }
 
 function renderNavItem(id, icon, label) {
-  return `
+        return `
     <button class="nav-item ${state.tab === id ? "active" : ""}" data-tab="${id}">
       ${renderIcon(icon, 20)}
       <span>${label}</span>
     </button>
   `;
-}
+      }
 
 function renderActiveTab() {
-  switch (state.tab) {
-    case "accounts":
-      return renderAccountsTab();
-    case "categories":
-      return renderCategoriesTab();
-    case "transactions":
-      return renderTransactionsTab();
-    case "catalogs":
-      return renderCatalogsTab();
-    case "overview":
-      return renderOverviewTab();
-    default:
-      return renderCategoriesTab();
-  }
-}
+        switch (state.tab) {
+          case "accounts":
+            return renderAccountsTab();
+          case "categories":
+            return renderCategoriesTab();
+          case "transactions":
+            return renderTransactionsTab();
+          case "catalogs":
+            return renderCatalogsTab();
+          case "overview":
+            return renderOverviewTab();
+          default:
+            return renderCategoriesTab();
+        }
+      }
 
 /* ============================================================================
  * PANTALLA DE LOGIN / REGISTRO (SUPABASE AUTH)
  * ============================================================================ */
 
 function renderAuthScreen() {
-  const isSignUp = state.authMode === "signup";
-  return `
+        const isSignUp = state.authMode === "signup";
+        const isForgot = state.authMode === "forgot";
+        return `
     <header class="top-header" style="padding: 28px 20px 26px; text-align: center;">
       <div style="display:inline-flex; padding:12px; border-radius:50%; background:rgba(255,255,255,0.16); margin-bottom:10px;">
         ${renderIcon("pie-chart", 28)}
@@ -415,6 +435,30 @@ function renderAuthScreen() {
         <button type="button" class="auth-tab ${!isSignUp ? "active" : ""}" id="tab-signin">Iniciar sesión</button>
         <button type="button" class="auth-tab ${isSignUp ? "active" : ""}" id="tab-signup">Crear cuenta</button>
       </div>
+      ${isForgot
+            ? `
+            <h2 class="section-title" style="margin-bottom:8px;">Recuperar contraseña</h2>
+            <p class="helper-note" style="margin-top:0; margin-bottom:14px;">
+              Escribe tu correo y te enviaremos un enlace para elegir una contraseña nueva.
+            </p>
+            <form id="forgot-form">
+              <div class="form-group">
+                <label class="form-label" for="forgot-email">Correo electrónico</label>
+                <input id="forgot-email" type="email" class="form-input" placeholder="tu@correo.com" required />
+              </div>
+              <button type="submit" class="btn-primary" id="forgot-submit-btn">
+                Enviar enlace de recuperación
+              </button>
+              <button type="button" class="btn-secondary" id="btn-back-signin" style="margin-top:8px;">
+                Volver a iniciar sesión
+              </button>
+            </form>
+          `
+            : `
+            <div class="auth-tabs">
+              <button type="button" class="auth-tab ${!isSignUp ? "active" : ""}" id="tab-signin">Iniciar sesión</button>
+              <button type="button" class="auth-tab ${isSignUp ? "active" : ""}" id="tab-signup">Crear cuenta</button>
+            </div>
 
       <form id="auth-form">
         <div class="form-group">
@@ -429,6 +473,29 @@ function renderAuthScreen() {
           ${isSignUp ? "Registrarse" : "Entrar a mi cuenta"}
         </button>
       </form>
+            <form id="auth-form">
+              <div class="form-group">
+                <label class="form-label" for="auth-email">Correo electrónico</label>
+                <input id="auth-email" type="email" class="form-input" placeholder="tu@correo.com" required />
+              </div>
+              <div class="form-group">
+                <label class="form-label" for="auth-password">Contraseña</label>
+                <input id="auth-password" type="password" class="form-input" placeholder="Mínimo 6 caracteres" minlength="6" required />
+              </div>
+              <button type="submit" class="btn-primary" id="auth-submit-btn">
+                ${isSignUp ? "Registrarse" : "Entrar a mi cuenta"}
+              </button>
+              ${!isSignUp
+              ? `<div style="text-align:center; margin-top:10px;">
+                      <button type="button" id="btn-forgot-password" style="color:var(--purple-dark); font-size:0.82rem; font-weight:600; text-decoration:underline;">
+                        ¿Olvidaste tu contraseña?
+                      </button>
+                    </div>`
+              : ""
+            }
+            </form>
+          `
+          }
 
       <div class="divider"></div>
       <button type="button" class="btn-secondary" id="btn-auth-config">
@@ -439,76 +506,159 @@ function renderAuthScreen() {
       </p>
     </main>
   `;
-}
+      }
+
+function renderRecoveryScreen() {
+        return `
+    <header class="top-header" style="padding: 28px 20px 26px; text-align: center;">
+      <div style="display:inline-flex; padding:12px; border-radius:50%; background:rgba(255,255,255,0.16); margin-bottom:10px;">
+        ${renderIcon("user", 28)}
+      </div>
+      <h1 style="margin:0; font-size:1.35rem; font-weight:800;">Nueva contraseña</h1>
+      <p style="margin:6px 0 0; font-size:0.84rem; opacity:0.9;">
+        Cuenta: ${escapeHtml(dataService.user?.email || "")}
+      </p>
+    </header>
+
+    <main class="main-content" style="padding: 22px 18px;">
+      <form id="recovery-form">
+        <div class="form-group">
+          <label class="form-label" for="rec-pass-1">Nueva contraseña</label>
+          <input id="rec-pass-1" type="password" class="form-input" placeholder="Mínimo 6 caracteres" minlength="6" required autofocus />
+        </div>
+        <div class="form-group">
+          <label class="form-label" for="rec-pass-2">Repetir contraseña</label>
+          <input id="rec-pass-2" type="password" class="form-input" placeholder="Repite la contraseña" minlength="6" required />
+        </div>
+        <button type="submit" class="btn-primary" id="rec-submit-btn">Guardar nueva contraseña</button>
+        <button type="button" class="btn-secondary" id="rec-cancel-btn" style="margin-top:8px;">Cancelar y volver</button>
+      </form>
+    </main>
+  `;
+      }
+
+function bindRecoveryScreen() {
+        document.getElementById("rec-cancel-btn")?.addEventListener("click", async () => {
+          state.passwordRecovery = false;
+          window.history.replaceState({}, document.title, window.location.pathname);
+          await refreshData();
+        });
+
+        document.getElementById("recovery-form")?.addEventListener("submit", async (e) => {
+          e.preventDefault();
+          const p1 = document.getElementById("rec-pass-1").value;
+          const p2 = document.getElementById("rec-pass-2").value;
+          if (p1 !== p2) {
+            showToast("Las contraseñas no coinciden", "error");
+            return;
+          }
+          const btn = document.getElementById("rec-submit-btn");
+          btn.disabled = true;
+          try {
+            await dataService.updatePassword(p1);
+            state.passwordRecovery = false;
+            window.history.replaceState({}, document.title, window.location.pathname);
+            showToast("¡Contraseña actualizada correctamente!", "success");
+            await refreshData();
+          } catch (err) {
+            showToast(err.message || "No se pudo actualizar la contraseña", "error");
+            btn.disabled = false;
+          }
+        });
+      }
 
 function bindAuthScreen() {
-  document.getElementById("tab-signin")?.addEventListener("click", () => {
-    state.authMode = "signin";
-    render();
-  });
-  document.getElementById("tab-signup")?.addEventListener("click", () => {
-    state.authMode = "signup";
-    render();
-  });
-  document.getElementById("btn-auth-config")?.addEventListener("click", openSupabaseConfigModal);
-
-  document.getElementById("auth-form")?.addEventListener("submit", async (e) => {
-    e.preventDefault();
-    const email = document.getElementById("auth-email").value.trim();
-    const password = document.getElementById("auth-password").value;
-    const btn = document.getElementById("auth-submit-btn");
-    btn.disabled = true;
-    try {
-      if (state.authMode === "signup") {
-        const res = await dataService.signUp(email, password);
-        if (res.session) {
-          showToast("¡Cuenta creada! Bienvenido.", "success");
-          await refreshData();
-        } else {
-          showToast("Cuenta creada. Revisa tu email para confirmar e iniciar sesión.", "success");
+        document.getElementById("tab-signin")?.addEventListener("click", () => {
           state.authMode = "signin";
           render();
-        }
-      } else {
-        await dataService.signIn(email, password);
-        showToast("Sesión iniciada correctamente", "success");
-        await refreshData();
+        });
+        document.getElementById("tab-signup")?.addEventListener("click", () => {
+          state.authMode = "signup";
+          render();
+        });
+        document.getElementById("btn-forgot-password")?.addEventListener("click", () => {
+          state.authMode = "forgot";
+          render();
+        });
+        document.getElementById("btn-back-signin")?.addEventListener("click", () => {
+          state.authMode = "signin";
+          render();
+        });
+        document.getElementById("btn-auth-config")?.addEventListener("click", openSupabaseConfigModal);
+
+        document.getElementById("forgot-form")?.addEventListener("submit", async (e) => {
+          e.preventDefault();
+          const email = document.getElementById("forgot-email").value.trim();
+          const btn = document.getElementById("forgot-submit-btn");
+          btn.disabled = true;
+          try {
+            await dataService.resetPassword(email);
+            showToast("Enlace enviado. Revisa tu correo (y carpeta spam).", "success");
+            state.authMode = "signin";
+            render();
+          } catch (err) {
+            showToast(err.message || "No se pudo enviar el correo de recuperación", "error");
+            btn.disabled = false;
+          }
+        });
+
+        document.getElementById("auth-form")?.addEventListener("submit", async (e) => {
+          e.preventDefault();
+          const email = document.getElementById("auth-email").value.trim();
+          const password = document.getElementById("auth-password").value;
+          const btn = document.getElementById("auth-submit-btn");
+          btn.disabled = true;
+          try {
+            if (state.authMode === "signup") {
+              const res = await dataService.signUp(email, password);
+              if (res.session) {
+                showToast("¡Cuenta creada! Bienvenido.", "success");
+                await refreshData();
+              } else {
+                showToast("Cuenta creada. Revisa tu email para confirmar e iniciar sesión.", "success");
+                state.authMode = "signin";
+                render();
+              }
+            } else {
+              await dataService.signIn(email, password);
+              showToast("Sesión iniciada correctamente", "success");
+              await refreshData();
+            }
+          } catch (err) {
+            showToast(err.message || "Error de autenticación", "error");
+          } finally {
+            btn.disabled = false;
+          }
+        });
       }
-    } catch (err) {
-      showToast(err.message || "Error de autenticación", "error");
-    } finally {
-      btn.disabled = false;
-    }
-  });
-}
 
 /* ============================================================================
  * TAB 2 (PRINCIPAL): CATEGORÍAS + GRÁFICO ANILLO (DISEÑO DE LA IMAGEN)
  * ============================================================================ */
 
 function renderDonutSvg(categories, statsMap, totalExpenses) {
-  const radius = 66;
-  const strokeWidth = 14;
-  const circumference = 2 * Math.PI * radius;
+        const radius = 66;
+        const strokeWidth = 14;
+        const circumference = 2 * Math.PI * radius;
 
-  if (totalExpenses <= 0) {
-    return `
+        if (totalExpenses <= 0) {
+          return `
       <svg class="donut-svg" viewBox="0 0 160 160" aria-hidden="true">
         <circle cx="80" cy="80" r="${radius}" fill="none" stroke="#eceff5" stroke-width="${strokeWidth}" />
       </svg>
     `;
-  }
+        }
 
-  let offset = 0;
-  const segments = categories
-    .map((cat) => {
-      const total = statsMap.get(cat.id_categoria)?.total || 0;
-      if (total <= 0) return "";
-      const ratio = total / totalExpenses;
-      const rawLength = ratio * circumference;
-      const gap = categories.filter((c) => (statsMap.get(c.id_categoria)?.total || 0) > 0).length > 1 ? 2.5 : 0;
-      const segLength = Math.max(2, rawLength - gap);
-      const circle = `
+        let offset = 0;
+        const segments = categories
+          .map((cat) => {
+            const total = statsMap.get(cat.id_categoria)?.total || 0;
+            if (total <= 0) return "";
+            const ratio = total / totalExpenses;
+            const rawLength = ratio * circumference;
+            const gap = categories.filter((c) => (statsMap.get(c.id_categoria)?.total || 0) > 0).length > 1 ? 2.5 : 0;
+            const segLength = Math.max(2, rawLength - gap);
+            const circle = `
         <circle
           cx="80"
           cy="80"
@@ -521,28 +671,28 @@ function renderDonutSvg(categories, statsMap, totalExpenses) {
           stroke-linecap="butt"
         />
       `;
-      offset += rawLength;
-      return circle;
-    })
-    .join("");
+            offset += rawLength;
+            return circle;
+          })
+          .join("");
 
-  return `
+        return `
     <svg class="donut-svg" viewBox="0 0 160 160" aria-label="Distribución de gastos por categoría">
       <circle cx="80" cy="80" r="${radius}" fill="none" stroke="#f3f4f8" stroke-width="${strokeWidth}" />
       ${segments}
     </svg>
   `;
-}
+      }
 
 function renderCategoryTile(cat, stats) {
-  const spent = stats?.total || 0;
-  const count = stats?.count || 0;
-  const isActive = spent > 0;
-  const bgStyle = isActive
-    ? `background: ${escapeHtml(cat.color_hex)};`
-    : `background: ${hexToRgba(cat.color_hex, 0.12)}; color: ${escapeHtml(cat.color_hex)}; border-color: ${hexToRgba(cat.color_hex, 0.22)};`;
+        const spent = stats?.total || 0;
+        const count = stats?.count || 0;
+        const isActive = spent > 0;
+        const bgStyle = isActive
+          ? `background: ${escapeHtml(cat.color_hex)};`
+          : `background: ${hexToRgba(cat.color_hex, 0.12)}; color: ${escapeHtml(cat.color_hex)}; border-color: ${hexToRgba(cat.color_hex, 0.22)};`;
 
-  return `
+        return `
     <button type="button" class="cat-tile ${isActive ? "active" : "inactive"}" data-cat-id="${cat.id_categoria}">
       <span class="cat-name" title="${escapeHtml(cat.nombre)}">${escapeHtml(cat.nombre)}</span>
       <span class="cat-sub-metric">${count > 0 ? `${count} mov.` : "0 mov."}</span>
@@ -554,35 +704,35 @@ function renderCategoryTile(cat, stats) {
       </span>
     </button>
   `;
-}
+      }
 
 function renderCategoriesTab() {
-  const { subMap } = buildLookupMaps();
-  const { gastos, ingresos } = getMonthRecords();
-  const statsMap = getCategoryStatsForMonth(gastos, subMap);
+        const { subMap } = buildLookupMaps();
+        const { gastos, ingresos } = getMonthRecords();
+        const statsMap = getCategoryStatsForMonth(gastos, subMap);
 
-  const totalExpenses = gastos.reduce((s, g) => s + Number(g.importe || 0), 0);
-  const totalIncomes = ingresos.reduce((s, i) => s + Number(i.importe || 0), 0);
+        const totalExpenses = gastos.reduce((s, g) => s + Number(g.importe || 0), 0);
+        const totalIncomes = ingresos.reduce((s, i) => s + Number(i.importe || 0), 0);
 
-  const allCats = state.data.categorias;
-  const firstTen = allCats.slice(0, 10);
-  const extraCats = allCats.slice(10);
-  const extraTotal = extraCats.reduce((s, c) => s + (statsMap.get(Number(c.id_categoria))?.total || 0), 0);
+        const allCats = state.data.categorias;
+        const firstTen = allCats.slice(0, 10);
+        const extraCats = allCats.slice(10);
+        const extraTotal = extraCats.reduce((s, c) => s + (statsMap.get(Number(c.id_categoria))?.total || 0), 0);
 
-  const otherMonthsHint =
-    totalExpenses === 0 && totalIncomes === 0 && (state.data.gastos.length > 0 || state.data.ingresos.length > 0)
-      ? `<p class="helper-note" style="text-align:center; margin-top:10px;">
+        const otherMonthsHint =
+          totalExpenses === 0 && totalIncomes === 0 && (state.data.gastos.length > 0 || state.data.ingresos.length > 0)
+            ? `<p class="helper-note" style="text-align:center; margin-top:10px;">
           Tienes ${state.data.gastos.length} gastos y ${state.data.ingresos.length} ingresos registrados en otros meses o cuentas. Revisa la pestaña <strong>Movimientos</strong>.
         </p>`
-      : "";
+            : "";
 
-  // Construimos los primeros 4 arriba, luego el Donut central, luego el resto alrededor
-  const topFour = firstTen.slice(0, 4).map((c) => renderCategoryTile(c, statsMap.get(Number(c.id_categoria)))).join("");
-  const aroundAndBottom = firstTen.slice(4).map((c) => renderCategoryTile(c, statsMap.get(Number(c.id_categoria)))).join("");
+        // Construimos los primeros 4 arriba, luego el Donut central, luego el resto alrededor
+        const topFour = firstTen.slice(0, 4).map((c) => renderCategoryTile(c, statsMap.get(Number(c.id_categoria)))).join("");
+        const aroundAndBottom = firstTen.slice(4).map((c) => renderCategoryTile(c, statsMap.get(Number(c.id_categoria)))).join("");
 
-  const slot11 = extraCats[0]
-    ? renderCategoryTile(extraCats[0], statsMap.get(Number(extraCats[0].id_categoria)))
-    : `
+        const slot11 = extraCats[0]
+          ? renderCategoryTile(extraCats[0], statsMap.get(Number(extraCats[0].id_categoria)))
+          : `
       <button type="button" class="cat-tile inactive" id="tile-add-income">
         <span class="cat-name">Ingresar</span>
         <span class="cat-sub-metric">${ingresos.length} mov.</span>
@@ -593,7 +743,7 @@ function renderCategoriesTab() {
       </button>
     `;
 
-  const slot12More = `
+        const slot12More = `
     <button type="button" class="cat-tile inactive" id="tile-more-categories">
       <span class="cat-name">${extraCats.length > 1 ? `Más (${extraCats.length - 1})` : "Más..."}</span>
       <span class="cat-sub-metric">Categorías</span>
@@ -604,7 +754,7 @@ function renderCategoriesTab() {
     </button>
   `;
 
-  return `
+        return `
     <section class="categories-stage">
       ${topFour}
 
@@ -641,24 +791,24 @@ function renderCategoriesTab() {
     </div>
     ${otherMonthsHint}
   `;
-}
+      }
 
 /* ============================================================================
  * TAB 1: CUENTAS (MÉTODOS DE PAGO), COMERCIOS Y VEHÍCULOS
  * ============================================================================ */
 
 function renderAccountsTab() {
-  const metodosHtml = state.data.metodos_pago
-    .map((m) => {
-      const ing = state.data.ingresos
-        .filter((i) => i.id_metodo === m.id_metodo)
-        .reduce((s, i) => s + Number(i.importe || 0), 0);
-      const gas = state.data.gastos
-        .filter((g) => g.id_metodo === m.id_metodo)
-        .reduce((s, g) => s + Number(g.importe || 0), 0);
-      const saldo = ing - gas;
-      const isOwned = m.user_id !== null;
-      return `
+        const metodosHtml = state.data.metodos_pago
+          .map((m) => {
+            const ing = state.data.ingresos
+              .filter((i) => i.id_metodo === m.id_metodo)
+              .reduce((s, i) => s + Number(i.importe || 0), 0);
+            const gas = state.data.gastos
+              .filter((g) => g.id_metodo === m.id_metodo)
+              .reduce((s, g) => s + Number(g.importe || 0), 0);
+            const saldo = ing - gas;
+            const isOwned = m.user_id !== null;
+            return `
         <div class="tx-item">
           <div class="tx-icon" style="background: #7b1fa2;">${renderIcon("wallet", 18)}</div>
           <div class="tx-body">
@@ -670,23 +820,22 @@ function renderAccountsTab() {
           </div>
           <div class="tx-right">
             <span class="tx-amount ${saldo >= 0 ? "income" : "expense"}">${formatMoney(saldo)}</span>
-            ${
-              isOwned
+            ${isOwned
                 ? `<div class="tx-actions">
                     <button class="icon-mini-btn danger" data-del-table="metodos_pago" data-del-key="id_metodo" data-del-id="${m.id_metodo}" title="Eliminar">${renderIcon("trash", 14)}</button>
                   </div>`
                 : ""
-            }
+              }
           </div>
         </div>
       `;
-    })
-    .join("");
+          })
+          .join("");
 
-  const comerciosHtml = state.data.comercios.length
-    ? state.data.comercios
-        .map(
-          (c) => `
+        const comerciosHtml = state.data.comercios.length
+          ? state.data.comercios
+            .map(
+              (c) => `
           <div class="tx-item">
             <div class="tx-icon" style="background: #4A90E2;">${renderIcon("store", 18)}</div>
             <div class="tx-body">
@@ -700,14 +849,14 @@ function renderAccountsTab() {
             </div>
           </div>
         `
-        )
-        .join("")
-    : `<div class="empty-state">No has añadido lugares aún (opcional al registrar gastos).</div>`;
+            )
+            .join("")
+          : `<div class="empty-state">No has añadido lugares aún (opcional al registrar gastos).</div>`;
 
-  const vehiculosHtml = state.data.vehiculos.length
-    ? state.data.vehiculos
-        .map(
-          (v) => `
+        const vehiculosHtml = state.data.vehiculos.length
+          ? state.data.vehiculos
+            .map(
+              (v) => `
           <div class="tx-item">
             <div class="tx-icon" style="background: #D0021B;">${renderIcon("car", 18)}</div>
             <div class="tx-body">
@@ -721,11 +870,11 @@ function renderAccountsTab() {
             </div>
           </div>
         `
-        )
-        .join("")
-    : `<div class="empty-state">No has registrado vehículos todavía.</div>`;
+            )
+            .join("")
+          : `<div class="empty-state">No has registrado vehículos todavía.</div>`;
 
-  return `
+        return `
     <div class="section-header">
       <h2 class="section-title">Métodos de pago / Cuentas</h2>
       <button class="chip-btn primary" id="btn-add-metodo">${renderIcon("plus", 14)} Añadir</button>
@@ -746,102 +895,102 @@ function renderAccountsTab() {
     </div>
     <div class="tx-list">${vehiculosHtml}</div>
   `;
-}
+      }
 
 /* ============================================================================
  * TAB 3: MOVIMIENTOS (GASTOS + INGRESOS)
  * ============================================================================ */
 
 function renderTransactionsTab() {
-  const { catMap, subMap, metMap, fueMap, comMap, vehMap } = buildLookupMaps();
+        const { catMap, subMap, metMap, fueMap, comMap, vehMap } = buildLookupMaps();
 
-  const txPrefix =
-    state.txAllHistory || state.periodMode === "all"
-      ? ""
-      : state.periodMode === "year"
-      ? state.selectedMonth.slice(0, 4)
-      : state.selectedMonth;
+        const txPrefix =
+          state.txAllHistory || state.periodMode === "all"
+            ? ""
+            : state.periodMode === "year"
+              ? state.selectedMonth.slice(0, 4)
+              : state.selectedMonth;
 
-  const sourceGastos = txPrefix
-    ? filterByMetodo(state.data.gastos).filter((g) => String(g.fecha).startsWith(txPrefix))
-    : filterByMetodo(state.data.gastos);
+        const sourceGastos = txPrefix
+          ? filterByMetodo(state.data.gastos).filter((g) => String(g.fecha).startsWith(txPrefix))
+          : filterByMetodo(state.data.gastos);
 
-  const sourceIngresos = txPrefix
-    ? filterByMetodo(state.data.ingresos).filter((i) => String(i.fecha).startsWith(txPrefix))
-    : filterByMetodo(state.data.ingresos);
+        const sourceIngresos = txPrefix
+          ? filterByMetodo(state.data.ingresos).filter((i) => String(i.fecha).startsWith(txPrefix))
+          : filterByMetodo(state.data.ingresos);
 
-  let combined = [];
+        let combined = [];
 
-  for (const g of sourceGastos) {
-    const sub = subMap.get(g.id_subcategoria);
-    const cat = sub ? catMap.get(sub.id_categoria) : null;
-    if (state.txCategoryFilter && (!cat || cat.id_categoria !== state.txCategoryFilter)) continue;
-    const metodo = metMap.get(g.id_metodo);
-    const comercio = g.id_comercio ? comMap.get(g.id_comercio) : null;
-    const vehiculo = g.id_vehiculo ? vehMap.get(g.id_vehiculo) : null;
-    combined.push({
-      type: "gasto",
-      id: g.id_gasto,
-      fecha: g.fecha,
-      importe: Number(g.importe),
-      fixed: Boolean(g.es_gasto_fijo),
-      title: sub?.nombre || "Gasto",
-      subtitle: [
-        cat?.nombre,
-        metodo?.nombre,
-        comercio?.nombre,
-        vehiculo?.alias,
-        g.descripcion
-      ]
-        .filter(Boolean)
-        .join(" · "),
-      icon: cat?.icono || "shopping-bag",
-      color: cat?.color_hex || "#e05252",
-      raw: g
-    });
-  }
+        for (const g of sourceGastos) {
+          const sub = subMap.get(g.id_subcategoria);
+          const cat = sub ? catMap.get(sub.id_categoria) : null;
+          if (state.txCategoryFilter && (!cat || cat.id_categoria !== state.txCategoryFilter)) continue;
+          const metodo = metMap.get(g.id_metodo);
+          const comercio = g.id_comercio ? comMap.get(g.id_comercio) : null;
+          const vehiculo = g.id_vehiculo ? vehMap.get(g.id_vehiculo) : null;
+          combined.push({
+            type: "gasto",
+            id: g.id_gasto,
+            fecha: g.fecha,
+            importe: Number(g.importe),
+            fixed: Boolean(g.es_gasto_fijo),
+            title: sub?.nombre || "Gasto",
+            subtitle: [
+              cat?.nombre,
+              metodo?.nombre,
+              comercio?.nombre,
+              vehiculo?.alias,
+              g.descripcion
+            ]
+              .filter(Boolean)
+              .join(" · "),
+            icon: cat?.icono || "shopping-bag",
+            color: cat?.color_hex || "#e05252",
+            raw: g
+          });
+        }
 
-  if (!state.txCategoryFilter) {
-    for (const i of sourceIngresos) {
-      const fuente = fueMap.get(i.id_fuente);
-      const metodo = metMap.get(i.id_metodo);
-      combined.push({
-        type: "ingreso",
-        id: i.id_ingreso,
-        fecha: i.fecha,
-        importe: Number(i.importe),
-        fixed: Boolean(i.es_ingreso_fijo),
-        title: fuente?.nombre || "Ingreso",
-        subtitle: [metodo?.nombre, i.descripcion].filter(Boolean).join(" · "),
-        icon: "trending-up",
-        color: "#27a89a",
-        raw: i
-      });
-    }
-  }
+        if (!state.txCategoryFilter) {
+          for (const i of sourceIngresos) {
+            const fuente = fueMap.get(i.id_fuente);
+            const metodo = metMap.get(i.id_metodo);
+            combined.push({
+              type: "ingreso",
+              id: i.id_ingreso,
+              fecha: i.fecha,
+              importe: Number(i.importe),
+              fixed: Boolean(i.es_ingreso_fijo),
+              title: fuente?.nombre || "Ingreso",
+              subtitle: [metodo?.nombre, i.descripcion].filter(Boolean).join(" · "),
+              icon: "trending-up",
+              color: "#27a89a",
+              raw: i
+            });
+          }
+        }
 
-  if (state.txFilter === "gastos") combined = combined.filter((x) => x.type === "gasto");
-  if (state.txFilter === "ingresos") combined = combined.filter((x) => x.type === "ingreso");
-  if (state.txFilter === "fijos") combined = combined.filter((x) => x.fixed);
+        if (state.txFilter === "gastos") combined = combined.filter((x) => x.type === "gasto");
+        if (state.txFilter === "ingresos") combined = combined.filter((x) => x.type === "ingreso");
+        if (state.txFilter === "fijos") combined = combined.filter((x) => x.fixed);
 
-  if (state.txSearch.trim()) {
-    const q = state.txSearch.trim().toLowerCase();
-    combined = combined.filter(
-      (x) =>
-        x.title.toLowerCase().includes(q) ||
-        x.subtitle.toLowerCase().includes(q) ||
-        x.fecha.includes(q)
-    );
-  }
+        if (state.txSearch.trim()) {
+          const q = state.txSearch.trim().toLowerCase();
+          combined = combined.filter(
+            (x) =>
+              x.title.toLowerCase().includes(q) ||
+              x.subtitle.toLowerCase().includes(q) ||
+              x.fecha.includes(q)
+          );
+        }
 
-  combined.sort((a, b) => b.fecha.localeCompare(a.fecha) || b.id - a.id);
+        combined.sort((a, b) => b.fecha.localeCompare(a.fecha) || b.id - a.id);
 
-  const activeCatObj = state.txCategoryFilter ? catMap.get(state.txCategoryFilter) : null;
+        const activeCatObj = state.txCategoryFilter ? catMap.get(state.txCategoryFilter) : null;
 
-  const listHtml = combined.length
-    ? combined
-        .map(
-          (item) => `
+        const listHtml = combined.length
+          ? combined
+            .map(
+              (item) => `
           <div class="tx-item">
             <div class="tx-icon" style="background: ${escapeHtml(item.color)};">
               ${renderIcon(item.icon, 18)}
@@ -864,11 +1013,11 @@ function renderTransactionsTab() {
             </div>
           </div>
         `
-        )
-        .join("")
-    : `<div class="empty-state">No hay movimientos para este filtro.</div>`;
+            )
+            .join("")
+          : `<div class="empty-state">No hay movimientos para este filtro.</div>`;
 
-  return `
+        return `
     <div class="section-header">
       <h2 class="section-title">Movimientos</h2>
       <div style="display:flex; gap:6px;">
@@ -877,14 +1026,13 @@ function renderTransactionsTab() {
       </div>
     </div>
 
-    ${
-      activeCatObj
-        ? `<div class="mode-banner" style="border-radius:10px; margin-bottom:10px;">
+    ${activeCatObj
+            ? `<div class="mode-banner" style="border-radius:10px; margin-bottom:10px;">
             <span>Filtrado por categoría: <strong>${escapeHtml(activeCatObj.nombre)}</strong></span>
             <button type="button" class="mode-banner-btn" id="btn-clear-cat-filter">Ver todas</button>
           </div>`
-        : ""
-    }
+            : ""
+          }
 
     <div class="auth-tabs" style="margin-bottom:10px;">
       <button type="button" class="auth-tab ${!state.txAllHistory && state.periodMode !== "all" ? "active" : ""}" data-tx-scope="period">
@@ -897,16 +1045,16 @@ function renderTransactionsTab() {
 
     <div class="filter-row">
       ${[
-        ["all", "Todos"],
-        ["gastos", "Gastos"],
-        ["ingresos", "Ingresos"],
-        ["fijos", "Fijos"]
-      ]
-        .map(
-          ([k, lbl]) =>
-            `<button class="filter-pill ${state.txFilter === k ? "active" : ""}" data-tx-filter="${k}">${lbl}</button>`
-        )
-        .join("")}
+            ["all", "Todos"],
+            ["gastos", "Gastos"],
+            ["ingresos", "Ingresos"],
+            ["fijos", "Fijos"]
+          ]
+            .map(
+              ([k, lbl]) =>
+                `<button class="filter-pill ${state.txFilter === k ? "active" : ""}" data-tx-filter="${k}">${lbl}</button>`
+            )
+            .join("")}
     </div>
 
     <div class="search-box">
@@ -916,25 +1064,25 @@ function renderTransactionsTab() {
 
     <div class="tx-list">${listHtml}</div>
   `;
-}
+      }
 
 /* ============================================================================
  * TAB 4: FIJOS Y CATÁLOGOS (GESTIÓN DE CATEGORÍAS, SUBCATEGORÍAS, FUENTES)
  * ============================================================================ */
 
 function renderCatalogsTab() {
-  const { catMap, subMap, fueMap } = buildLookupMaps();
-  const { gastos, ingresos } = getMonthRecords();
-  const fixedGastos = gastos.filter((g) => g.es_gasto_fijo);
-  const fixedIngresos = ingresos.filter((i) => i.es_ingreso_fijo);
-  const totalFixedOut = fixedGastos.reduce((s, g) => s + Number(g.importe || 0), 0);
-  const totalFixedIn = fixedIngresos.reduce((s, i) => s + Number(i.importe || 0), 0);
+        const { catMap, subMap, fueMap } = buildLookupMaps();
+        const { gastos, ingresos } = getMonthRecords();
+        const fixedGastos = gastos.filter((g) => g.es_gasto_fijo);
+        const fixedIngresos = ingresos.filter((i) => i.es_ingreso_fijo);
+        const totalFixedOut = fixedGastos.reduce((s, g) => s + Number(g.importe || 0), 0);
+        const totalFixedIn = fixedIngresos.reduce((s, i) => s + Number(i.importe || 0), 0);
 
-  const catsHtml = state.data.categorias
-    .map((c) => {
-      const subs = state.data.subcategorias.filter((s) => s.id_categoria === c.id_categoria);
-      const isOwned = c.user_id !== null;
-      return `
+        const catsHtml = state.data.categorias
+          .map((c) => {
+            const subs = state.data.subcategorias.filter((s) => s.id_categoria === c.id_categoria);
+            const isOwned = c.user_id !== null;
+            return `
         <div class="card" style="padding:12px;">
           <div style="display:flex; align-items:center; justify-content:space-between; gap:8px;">
             <div style="display:flex; align-items:center; gap:10px;">
@@ -953,54 +1101,50 @@ function renderCatalogsTab() {
             </div>
             <div style="display:flex; gap:4px;">
               <button class="chip-btn" data-add-sub-cat="${c.id_categoria}">${renderIcon("plus", 13)} Subcat.</button>
-              ${
-                isOwned
-                  ? `<button class="icon-mini-btn danger" data-del-table="categorias" data-del-key="id_categoria" data-del-id="${c.id_categoria}" title="Eliminar">${renderIcon("trash", 14)}</button>`
-                  : ""
+              ${isOwned
+                ? `<button class="icon-mini-btn danger" data-del-table="categorias" data-del-key="id_categoria" data-del-id="${c.id_categoria}" title="Eliminar">${renderIcon("trash", 14)}</button>`
+                : ""
               }
             </div>
           </div>
-          ${
-            subs.length
-              ? `<div style="display:flex; flex-wrap:wrap; gap:6px; margin-top:10px;">
+          ${subs.length
+                ? `<div style="display:flex; flex-wrap:wrap; gap:6px; margin-top:10px;">
                   ${subs
-                    .map(
-                      (s) => `
+                  .map(
+                    (s) => `
                       <span class="filter-pill" style="display:inline-flex; align-items:center; gap:5px; font-size:0.72rem; padding:4px 9px;">
                         ${escapeHtml(s.nombre)}
-                        ${
-                          s.user_id !== null
-                            ? `<button type="button" data-del-table="subcategorias" data-del-key="id_subcategoria" data-del-id="${s.id_subcategoria}" style="color:#dc2626; font-weight:700;">×</button>`
-                            : ""
-                        }
+                        ${s.user_id !== null
+                        ? `<button type="button" data-del-table="subcategorias" data-del-key="id_subcategoria" data-del-id="${s.id_subcategoria}" style="color:#dc2626; font-weight:700;">×</button>`
+                        : ""
+                      }
                       </span>
                     `
-                    )
-                    .join("")}
+                  )
+                  .join("")}
                 </div>`
-              : ""
-          }
+                : ""
+              }
         </div>
       `;
-    })
-    .join("");
+          })
+          .join("");
 
-  const fuentesHtml = state.data.fuentes_ingreso
-    .map(
-      (f) => `
+        const fuentesHtml = state.data.fuentes_ingreso
+          .map(
+            (f) => `
       <span class="filter-pill" style="display:inline-flex; align-items:center; gap:6px;">
         ${escapeHtml(f.nombre)}
-        ${
-          f.user_id !== null
-            ? `<button type="button" data-del-table="fuentes_ingreso" data-del-key="id_fuente" data-del-id="${f.id_fuente}" style="color:#dc2626; font-weight:700;">×</button>`
-            : ""
-        }
+        ${f.user_id !== null
+                ? `<button type="button" data-del-table="fuentes_ingreso" data-del-key="id_fuente" data-del-id="${f.id_fuente}" style="color:#dc2626; font-weight:700;">×</button>`
+                : ""
+              }
       </span>
     `
-    )
-    .join("");
+          )
+          .join("");
 
-  return `
+        return `
     <div class="section-header">
       <h2 class="section-title">Movimientos fijos · ${escapeHtml(getPeriodLabel())}</h2>
     </div>
@@ -1017,9 +1161,8 @@ function renderCatalogsTab() {
       </div>
     </div>
 
-    ${
-      fixedGastos.length
-        ? `<div class="tx-list" style="margin-bottom:14px;">
+    ${fixedGastos.length
+            ? `<div class="tx-list" style="margin-bottom:14px;">
             ${fixedGastos
               .map((g) => {
                 const sub = subMap.get(g.id_subcategoria);
@@ -1039,8 +1182,8 @@ function renderCatalogsTab() {
               })
               .join("")}
           </div>`
-        : `<div class="card helper-note">Marca "Es gasto fijo" al guardar un gasto (alquiler, luz, gimnasio) para controlar tus compromisos mensuales.</div>`
-    }
+            : `<div class="card helper-note">Marca "Es gasto fijo" al guardar un gasto (alquiler, luz, gimnasio) para controlar tus compromisos mensuales.</div>`
+          }
 
     <div class="divider"></div>
     <div class="section-header">
@@ -1055,40 +1198,39 @@ function renderCatalogsTab() {
       <button class="chip-btn" id="btn-add-fuente">${renderIcon("plus", 14)} Nueva</button>
     </div>
     <div style="display:flex; flex-wrap:wrap; gap:6px;">${fuentesHtml}</div>
-    ${
-      fixedIngresos.length
-        ? `<p class="helper-note" style="margin-top:10px;">Ingresos fijos este mes: ${fixedIngresos
-            .map((i) => `${escapeHtml(fueMap.get(i.id_fuente)?.nombre || "Ingreso")} (${formatMoneyCompact(i.importe)})`)
-            .join(", ")}</p>`
-        : ""
-    }
+    ${fixedIngresos.length
+            ? `<p class="helper-note" style="margin-top:10px;">Ingresos fijos este mes: ${fixedIngresos
+              .map((i) => `${escapeHtml(fueMap.get(i.id_fuente)?.nombre || "Ingreso")} (${formatMoneyCompact(i.importe)})`)
+              .join(", ")}</p>`
+            : ""
+          }
   `;
-}
+      }
 
 /* ============================================================================
  * TAB 5: RESUMEN (VISTA resumen_ahorro_mensual + BARRAS POR CATEGORÍA)
  * ============================================================================ */
 
 function renderOverviewTab() {
-  const { subMap } = buildLookupMaps();
-  const { gastos, ingresos } = getMonthRecords();
-  const statsMap = getCategoryStatsForMonth(gastos, subMap);
+        const { subMap } = buildLookupMaps();
+        const { gastos, ingresos } = getMonthRecords();
+        const statsMap = getCategoryStatsForMonth(gastos, subMap);
 
-  const totalGastos = gastos.reduce((s, g) => s + Number(g.importe || 0), 0);
-  const totalIngresos = ingresos.reduce((s, i) => s + Number(i.importe || 0), 0);
-  const ahorroNeto = totalIngresos - totalGastos;
-  const pctAhorro = totalIngresos > 0 ? ((ahorroNeto / totalIngresos) * 100).toFixed(1) : "0.0";
+        const totalGastos = gastos.reduce((s, g) => s + Number(g.importe || 0), 0);
+        const totalIngresos = ingresos.reduce((s, i) => s + Number(i.importe || 0), 0);
+        const ahorroNeto = totalIngresos - totalGastos;
+        const pctAhorro = totalIngresos > 0 ? ((ahorroNeto / totalIngresos) * 100).toFixed(1) : "0.0";
 
-  const breakdown = state.data.categorias
-    .map((c) => ({ cat: c, total: statsMap.get(c.id_categoria)?.total || 0 }))
-    .filter((x) => x.total > 0)
-    .sort((a, b) => b.total - a.total);
+        const breakdown = state.data.categorias
+          .map((c) => ({ cat: c, total: statsMap.get(c.id_categoria)?.total || 0 }))
+          .filter((x) => x.total > 0)
+          .sort((a, b) => b.total - a.total);
 
-  const barsHtml = breakdown.length
-    ? breakdown
-        .map(({ cat, total }) => {
-          const pct = totalGastos > 0 ? Math.round((total / totalGastos) * 100) : 0;
-          return `
+        const barsHtml = breakdown.length
+          ? breakdown
+            .map(({ cat, total }) => {
+              const pct = totalGastos > 0 ? Math.round((total / totalGastos) * 100) : 0;
+              return `
             <div class="progress-row">
               <div class="progress-head">
                 <span>${escapeHtml(cat.nombre)} (${pct}%)</span>
@@ -1099,14 +1241,14 @@ function renderOverviewTab() {
               </div>
             </div>
           `;
-        })
-        .join("")
-    : `<div class="empty-state">Aún no hay gastos en ${escapeHtml(getPeriodLabel())}.</div>`;
+            })
+            .join("")
+          : `<div class="empty-state">Aún no hay gastos en ${escapeHtml(getPeriodLabel())}.</div>`;
 
-  const historyRows = state.data.resumenMensual.length
-    ? state.data.resumenMensual
-        .map(
-          (row) => `
+        const historyRows = state.data.resumenMensual.length
+          ? state.data.resumenMensual
+            .map(
+              (row) => `
           <div class="tx-item">
             <div class="tx-icon" style="background:${Number(row.ahorro_neto) >= 0 ? "#27a89a" : "#e05252"};">
               ${renderIcon("calendar", 17)}
@@ -1123,11 +1265,11 @@ function renderOverviewTab() {
             </div>
           </div>
         `
-        )
-        .join("")
-    : `<div class="empty-state">Sin histórico mensual todavía.</div>`;
+            )
+            .join("")
+          : `<div class="empty-state">Sin histórico mensual todavía.</div>`;
 
-  return `
+        return `
     <div class="section-header">
       <h2 class="section-title">Resumen · ${escapeHtml(getPeriodLabel())}</h2>
     </div>
@@ -1161,56 +1303,56 @@ function renderOverviewTab() {
     </div>
     <div class="tx-list">${historyRows}</div>
   `;
-}
+      }
 
 /* ============================================================================
  * MODALES: NUEVO / EDITAR GASTO, INGRESO, CATÁLOGOS, PERFIL Y SUPABASE
  * ============================================================================ */
 
 function openGastoModal({ preselectedCategoryId = null, existing = null } = {}) {
-  const { catMap, subMap } = buildLookupMaps();
-  const initialSub = existing ? subMap.get(Number(existing.id_subcategoria)) : null;
-  let activeCatId = existing
-    ? initialSub?.id_categoria
-    : preselectedCategoryId || state.data.categorias[0]?.id_categoria;
+        const { catMap, subMap } = buildLookupMaps();
+        const initialSub = existing ? subMap.get(Number(existing.id_subcategoria)) : null;
+        let activeCatId = existing
+          ? initialSub?.id_categoria
+          : preselectedCategoryId || state.data.categorias[0]?.id_categoria;
 
-  const isVehicleCat = (catId) => {
-    const cat = catMap.get(Number(catId));
-    if (!cat) return false;
-    return cat.icono === "car" || /veh[ií]culo/i.test(cat.nombre || "");
-  };
+        const isVehicleCat = (catId) => {
+          const cat = catMap.get(Number(catId));
+          if (!cat) return false;
+          return cat.icono === "car" || /veh[ií]culo/i.test(cat.nombre || "");
+        };
 
-  const showVehicleInitially =
-    isVehicleCat(activeCatId) || Boolean(existing?.id_vehiculo);
+        const showVehicleInitially =
+          isVehicleCat(activeCatId) || Boolean(existing?.id_vehiculo);
 
-  const getSortedComercios = (catId) => {
-    const catCounts = new Map();
-    const globalCounts = new Map();
-    for (const g of state.data.gastos) {
-      if (!g.id_comercio) continue;
-      const comId = Number(g.id_comercio);
-      globalCounts.set(comId, (globalCounts.get(comId) || 0) + 1);
-      const sub = subMap.get(Number(g.id_subcategoria));
-      if (sub && Number(sub.id_categoria) === Number(catId)) {
-        catCounts.set(comId, (catCounts.get(comId) || 0) + 1);
-      }
-    }
-    return [...state.data.comercios].sort((a, b) => {
-      const aCat = catCounts.get(Number(a.id_comercio)) || 0;
-      const bCat = catCounts.get(Number(b.id_comercio)) || 0;
-      if (bCat !== aCat) return bCat - aCat;
-      const aGlob = globalCounts.get(Number(a.id_comercio)) || 0;
-      const bGlob = globalCounts.get(Number(b.id_comercio)) || 0;
-      if (bGlob !== aGlob) return bGlob - aGlob;
-      return a.nombre.localeCompare(b.nombre);
-    });
-  };
+        const getSortedComercios = (catId) => {
+          const catCounts = new Map();
+          const globalCounts = new Map();
+          for (const g of state.data.gastos) {
+            if (!g.id_comercio) continue;
+            const comId = Number(g.id_comercio);
+            globalCounts.set(comId, (globalCounts.get(comId) || 0) + 1);
+            const sub = subMap.get(Number(g.id_subcategoria));
+            if (sub && Number(sub.id_categoria) === Number(catId)) {
+              catCounts.set(comId, (catCounts.get(comId) || 0) + 1);
+            }
+          }
+          return [...state.data.comercios].sort((a, b) => {
+            const aCat = catCounts.get(Number(a.id_comercio)) || 0;
+            const bCat = catCounts.get(Number(b.id_comercio)) || 0;
+            if (bCat !== aCat) return bCat - aCat;
+            const aGlob = globalCounts.get(Number(a.id_comercio)) || 0;
+            const bGlob = globalCounts.get(Number(b.id_comercio)) || 0;
+            if (bGlob !== aGlob) return bGlob - aGlob;
+            return a.nombre.localeCompare(b.nombre);
+          });
+        };
 
-  const renderFormBody = () => {
-    const subs = state.data.subcategorias.filter((s) => Number(s.id_categoria) === Number(activeCatId));
-    const sortedComercios = getSortedComercios(activeCatId);
-    const selectedComId = existing?.id_comercio ? String(existing.id_comercio) : "";
-    return `
+        const renderFormBody = () => {
+          const subs = state.data.subcategorias.filter((s) => Number(s.id_categoria) === Number(activeCatId));
+          const sortedComercios = getSortedComercios(activeCatId);
+          const selectedComId = existing?.id_comercio ? String(existing.id_comercio) : "";
+          return `
       <form id="gasto-form">
         <div class="form-group">
           <label class="form-label" for="gasto-importe">Importe</label>
@@ -1222,26 +1364,25 @@ function openGastoModal({ preselectedCategoryId = null, existing = null } = {}) 
             <label class="form-label" for="gasto-categoria">Categoría</label>
             <select id="gasto-categoria" class="form-select">
               ${state.data.categorias
-                .map(
-                  (c) =>
-                    `<option value="${c.id_categoria}" ${Number(c.id_categoria) === Number(activeCatId) ? "selected" : ""}>${escapeHtml(c.nombre)}</option>`
-                )
-                .join("")}
+              .map(
+                (c) =>
+                  `<option value="${c.id_categoria}" ${Number(c.id_categoria) === Number(activeCatId) ? "selected" : ""}>${escapeHtml(c.nombre)}</option>`
+              )
+              .join("")}
             </select>
           </div>
           <div class="form-group">
             <label class="form-label" for="gasto-subcategoria">Subcategoría</label>
             <select id="gasto-subcategoria" class="form-select" required>
-              ${
-                subs.length
-                  ? subs
-                      .map(
-                        (s) =>
-                          `<option value="${s.id_subcategoria}" ${existing && Number(existing.id_subcategoria) === Number(s.id_subcategoria) ? "selected" : ""}>${escapeHtml(s.nombre)}</option>`
-                      )
-                      .join("")
-                  : `<option value="">Sin subcategorías</option>`
-              }
+              ${subs.length
+              ? subs
+                .map(
+                  (s) =>
+                    `<option value="${s.id_subcategoria}" ${existing && Number(existing.id_subcategoria) === Number(s.id_subcategoria) ? "selected" : ""}>${escapeHtml(s.nombre)}</option>`
+                )
+                .join("")
+              : `<option value="">Sin subcategorías</option>`
+            }
             </select>
           </div>
         </div>
@@ -1251,19 +1392,18 @@ function openGastoModal({ preselectedCategoryId = null, existing = null } = {}) 
             <label class="form-label" for="gasto-metodo">Método de pago</label>
             <select id="gasto-metodo" class="form-select" required>
               ${state.data.metodos_pago
-                .map(
-                  (m) =>
-                    `<option value="${m.id_metodo}" ${
-                      existing
-                        ? Number(existing.id_metodo) === Number(m.id_metodo)
-                          ? "selected"
-                          : ""
-                        : Number(state.selectedMetodoId) === Number(m.id_metodo)
-                        ? "selected"
-                        : ""
-                    }>${escapeHtml(m.nombre)}</option>`
-                )
-                .join("")}
+              .map(
+                (m) =>
+                  `<option value="${m.id_metodo}" ${existing
+                    ? Number(existing.id_metodo) === Number(m.id_metodo)
+                      ? "selected"
+                      : ""
+                    : Number(state.selectedMetodoId) === Number(m.id_metodo)
+                      ? "selected"
+                      : ""
+                  }>${escapeHtml(m.nombre)}</option>`
+              )
+              .join("")}
             </select>
           </div>
           <div class="form-group">
@@ -1287,11 +1427,11 @@ function openGastoModal({ preselectedCategoryId = null, existing = null } = {}) 
             <select id="gasto-comercio" class="form-select" style="flex:1;">
               <option value="">— Ninguno —</option>
               ${sortedComercios
-                .map(
-                  (c) =>
-                    `<option value="${c.id_comercio}" ${selectedComId === String(c.id_comercio) ? "selected" : ""}>${escapeHtml(c.nombre)}</option>`
-                )
-                .join("")}
+              .map(
+                (c) =>
+                  `<option value="${c.id_comercio}" ${selectedComId === String(c.id_comercio) ? "selected" : ""}>${escapeHtml(c.nombre)}</option>`
+              )
+              .join("")}
             </select>
             <button type="button" class="chip-btn primary" id="btn-toggle-inline-comercio" title="Añadir lugar rápido" style="height:40px; padding:0 12px; border-radius:10px;">
               ${renderIcon("plus", 16)}
@@ -1334,11 +1474,11 @@ function openGastoModal({ preselectedCategoryId = null, existing = null } = {}) 
             <select id="gasto-vehiculo" class="form-select" style="flex:1;">
               <option value="">— Ninguno —</option>
               ${state.data.vehiculos
-                .map(
-                  (v) =>
-                    `<option value="${v.id_vehiculo}" ${existing && Number(existing.id_vehiculo) === Number(v.id_vehiculo) ? "selected" : ""}>${escapeHtml(v.alias)}</option>`
-                )
-                .join("")}
+              .map(
+                (v) =>
+                  `<option value="${v.id_vehiculo}" ${existing && Number(existing.id_vehiculo) === Number(v.id_vehiculo) ? "selected" : ""}>${escapeHtml(v.alias)}</option>`
+              )
+              .join("")}
             </select>
             <button type="button" class="chip-btn primary" id="btn-toggle-inline-vehiculo" title="Añadir vehículo rápido" style="height:40px; padding:0 12px; border-radius:10px;">
               ${renderIcon("plus", 16)}
@@ -1381,274 +1521,273 @@ function openGastoModal({ preselectedCategoryId = null, existing = null } = {}) 
           ${existing ? "Actualizar gasto" : "Guardar gasto"}
         </button>
 
-        ${
-          !existing && preselectedCategoryId
-            ? `<button type="button" class="btn-secondary" id="btn-view-cat-tx" style="margin-top:8px;">
+        ${!existing && preselectedCategoryId
+              ? `<button type="button" class="btn-secondary" id="btn-view-cat-tx" style="margin-top:8px;">
                 Ver movimientos de esta categoría
               </button>`
-            : ""
-        }
+              : ""
+            }
       </form>
     `;
-  };
-
-  openModal(existing ? "Editar gasto" : "Nuevo gasto", renderFormBody(), () => {
-    const catSelect = document.getElementById("gasto-categoria");
-    const subSelect = document.getElementById("gasto-subcategoria");
-    const vehGroup = document.getElementById("gasto-vehiculo-group");
-    const vehSelect = document.getElementById("gasto-vehiculo");
-    const vehChipsContainer = document.getElementById("vehiculo-quick-chips");
-    const inlineVehBox = document.getElementById("inline-vehiculo-box");
-    const inlineVehAliasInput = document.getElementById("inline-veh-alias");
-    const comSelect = document.getElementById("gasto-comercio");
-    const chipsContainer = document.getElementById("comercio-quick-chips");
-    const inlineBox = document.getElementById("inline-comercio-box");
-    const inlineNameInput = document.getElementById("inline-com-nombre");
-
-    const syncVehChipsUI = () => {
-      const currentVal = vehSelect.value;
-      vehChipsContainer.querySelectorAll("[data-quick-veh]").forEach((btn) => {
-        btn.classList.toggle("active", btn.dataset.quickVeh === currentVal);
-      });
-    };
-
-    const renderVehiculoOptionsAndChips = (preserveSelectedValue = vehSelect.value) => {
-      const sorted = [...state.data.vehiculos].sort((a, b) => a.alias.localeCompare(b.alias));
-      vehSelect.innerHTML = `<option value="">— Ninguno —</option>${sorted
-        .map((v) => `<option value="${v.id_vehiculo}">${escapeHtml(v.alias)}</option>`)
-        .join("")}`;
-      vehSelect.value = preserveSelectedValue || "";
-      vehChipsContainer.style.marginBottom = sorted.length ? "8px" : "0";
-      vehChipsContainer.innerHTML = sorted
-        .map(
-          (v) =>
-            `<button type="button" class="filter-pill ${vehSelect.value === String(v.id_vehiculo) ? "active" : ""}" data-quick-veh="${v.id_vehiculo}">${escapeHtml(v.alias)}</button>`
-        )
-        .join("");
-    };
-
-    vehChipsContainer.addEventListener("click", (e) => {
-      const chip = e.target.closest("[data-quick-veh]");
-      if (!chip) return;
-      const targetId = chip.dataset.quickVeh;
-      vehSelect.value = vehSelect.value === targetId ? "" : targetId;
-      syncVehChipsUI();
-    });
-
-    vehSelect.addEventListener("change", syncVehChipsUI);
-
-    document.getElementById("btn-toggle-inline-vehiculo")?.addEventListener("click", () => {
-      const isOpen = inlineVehBox.style.display !== "none";
-      inlineVehBox.style.display = isOpen ? "none" : "block";
-      if (!isOpen) inlineVehAliasInput.focus();
-    });
-
-    document.getElementById("btn-cancel-inline-vehiculo")?.addEventListener("click", () => {
-      inlineVehBox.style.display = "none";
-    });
-
-    const saveInlineVehiculo = async () => {
-      const alias = inlineVehAliasInput.value.trim();
-      if (!alias) {
-        showToast("Escribe el alias del vehículo", "error");
-        inlineVehAliasInput.focus();
-        return;
-      }
-      const saveBtn = document.getElementById("btn-save-inline-vehiculo");
-      saveBtn.disabled = true;
-      try {
-        const created = await dataService.saveRecord("vehiculos", "id_vehiculo", {
-          alias,
-          modelo: document.getElementById("inline-veh-modelo").value.trim() || null,
-          matricula: document.getElementById("inline-veh-matricula").value.trim() || null
-        });
-        if (created) {
-          state.data.vehiculos.push(created);
-          renderVehiculoOptionsAndChips(String(created.id_vehiculo));
-        }
-        inlineVehAliasInput.value = "";
-        document.getElementById("inline-veh-modelo").value = "";
-        document.getElementById("inline-veh-matricula").value = "";
-        inlineVehBox.style.display = "none";
-        showToast("Vehículo añadido y seleccionado", "success");
-      } catch (err) {
-        showToast(err.message || "No se pudo guardar el vehículo", "error");
-      } finally {
-        saveBtn.disabled = false;
-      }
-    };
-
-    document.getElementById("btn-save-inline-vehiculo")?.addEventListener("click", saveInlineVehiculo);
-    inlineVehAliasInput.addEventListener("keydown", (e) => {
-      if (e.key === "Enter") {
-        e.preventDefault();
-        saveInlineVehiculo();
-      }
-    });
-
-    const syncQuickChipsUI = () => {
-      const currentVal = comSelect.value;
-      chipsContainer.querySelectorAll("[data-quick-com]").forEach((btn) => {
-        btn.classList.toggle("active", btn.dataset.quickCom === currentVal);
-      });
-    };
-
-    const renderComercioOptionsAndChips = (catId, preserveSelectedValue = comSelect.value) => {
-      const sorted = getSortedComercios(catId);
-      comSelect.innerHTML = `<option value="">— Ninguno —</option>${sorted
-        .map((c) => `<option value="${c.id_comercio}">${escapeHtml(c.nombre)}</option>`)
-        .join("")}`;
-      comSelect.value = preserveSelectedValue || "";
-      chipsContainer.style.marginBottom = sorted.length ? "8px" : "0";
-      chipsContainer.innerHTML = sorted
-        .slice(0, 4)
-        .map(
-          (c) =>
-            `<button type="button" class="filter-pill ${comSelect.value === String(c.id_comercio) ? "active" : ""}" data-quick-com="${c.id_comercio}">${escapeHtml(c.nombre)}</button>`
-        )
-        .join("");
-    };
-
-    chipsContainer.addEventListener("click", (e) => {
-      const chip = e.target.closest("[data-quick-com]");
-      if (!chip) return;
-      const targetId = chip.dataset.quickCom;
-      comSelect.value = comSelect.value === targetId ? "" : targetId;
-      syncQuickChipsUI();
-    });
-
-    comSelect.addEventListener("change", syncQuickChipsUI);
-
-    catSelect.addEventListener("change", () => {
-      activeCatId = Number(catSelect.value);
-      const subs = state.data.subcategorias.filter((s) => Number(s.id_categoria) === activeCatId);
-      subSelect.innerHTML = subs.length
-        ? subs.map((s) => `<option value="${s.id_subcategoria}">${escapeHtml(s.nombre)}</option>`).join("")
-        : `<option value="">Crea primero una subcategoría en Fijos</option>`;
-
-      renderComercioOptionsAndChips(activeCatId);
-
-      const shouldShowVeh = isVehicleCat(activeCatId);
-      vehGroup.style.display = shouldShowVeh ? "block" : "none";
-      if (!shouldShowVeh) {
-        vehSelect.value = "";
-        syncVehChipsUI();
-      }
-    });
-
-    document.getElementById("btn-toggle-inline-comercio")?.addEventListener("click", () => {
-      const isOpen = inlineBox.style.display !== "none";
-      inlineBox.style.display = isOpen ? "none" : "block";
-      if (!isOpen) inlineNameInput.focus();
-    });
-
-    document.getElementById("btn-cancel-inline-comercio")?.addEventListener("click", () => {
-      inlineBox.style.display = "none";
-    });
-
-    const saveInlineComercio = async () => {
-      const nombre = inlineNameInput.value.trim();
-      if (!nombre) {
-        showToast("Escribe el nombre del lugar", "error");
-        inlineNameInput.focus();
-        return;
-      }
-      const saveBtn = document.getElementById("btn-save-inline-comercio");
-      saveBtn.disabled = true;
-      try {
-        const created = await dataService.saveRecord("comercios", "id_comercio", {
-          nombre,
-          tipo_ubicacion: document.getElementById("inline-com-tipo").value,
-          ciudad: document.getElementById("inline-com-ciudad").value.trim() || null
-        });
-        if (created) {
-          state.data.comercios.push(created);
-          renderComercioOptionsAndChips(activeCatId, String(created.id_comercio));
-        }
-        inlineNameInput.value = "";
-        document.getElementById("inline-com-ciudad").value = "";
-        inlineBox.style.display = "none";
-        showToast("Lugar añadido y seleccionado", "success");
-      } catch (err) {
-        showToast(err.message || "No se pudo guardar el lugar", "error");
-      } finally {
-        saveBtn.disabled = false;
-      }
-    };
-
-    document.getElementById("btn-save-inline-comercio")?.addEventListener("click", saveInlineComercio);
-    inlineNameInput.addEventListener("keydown", (e) => {
-      if (e.key === "Enter") {
-        e.preventDefault();
-        saveInlineComercio();
-      }
-    });
-
-    document.getElementById("btn-view-cat-tx")?.addEventListener("click", () => {
-      state.txCategoryFilter = Number(activeCatId);
-      state.txFilter = "gastos";
-      state.tab = "transactions";
-      closeModal();
-      render();
-    });
-
-    document.getElementById("gasto-form").addEventListener("submit", async (e) => {
-      e.preventDefault();
-      const id_subcategoria = Number(subSelect.value);
-      if (!id_subcategoria) {
-        showToast("Selecciona o crea una subcategoría válida", "error");
-        return;
-      }
-      const btn = document.getElementById("btn-save-gasto");
-      btn.disabled = true;
-      try {
-        const vehVisible = vehGroup.style.display !== "none";
-        const payload = {
-          importe: Number(document.getElementById("gasto-importe").value),
-          id_subcategoria,
-          id_metodo: Number(document.getElementById("gasto-metodo").value),
-          fecha: document.getElementById("gasto-fecha").value,
-          id_comercio: comSelect.value ? Number(comSelect.value) : null,
-          id_vehiculo: vehVisible && vehSelect.value ? Number(vehSelect.value) : null,
-          descripcion: document.getElementById("gasto-descripcion").value.trim() || null,
-          es_gasto_fijo: document.getElementById("gasto-fijo").checked
         };
-        await dataService.saveRecord("gastos", "id_gasto", payload, existing?.id_gasto || null);
-        closeModal();
-        showToast(existing ? "Gasto actualizado" : "Gasto guardado", "success");
-        await refreshData();
-      } catch (err) {
-        const msg = err.message || "No se pudo guardar el gasto";
-        const errBox = document.getElementById("gasto-error");
-        if (errBox) {
-          errBox.textContent = `Error: ${msg}`;
-          errBox.style.display = "block";
-        }
-        showToast(msg, "error");
-        btn.disabled = false;
+
+        openModal(existing ? "Editar gasto" : "Nuevo gasto", renderFormBody(), () => {
+          const catSelect = document.getElementById("gasto-categoria");
+          const subSelect = document.getElementById("gasto-subcategoria");
+          const vehGroup = document.getElementById("gasto-vehiculo-group");
+          const vehSelect = document.getElementById("gasto-vehiculo");
+          const vehChipsContainer = document.getElementById("vehiculo-quick-chips");
+          const inlineVehBox = document.getElementById("inline-vehiculo-box");
+          const inlineVehAliasInput = document.getElementById("inline-veh-alias");
+          const comSelect = document.getElementById("gasto-comercio");
+          const chipsContainer = document.getElementById("comercio-quick-chips");
+          const inlineBox = document.getElementById("inline-comercio-box");
+          const inlineNameInput = document.getElementById("inline-com-nombre");
+
+          const syncVehChipsUI = () => {
+            const currentVal = vehSelect.value;
+            vehChipsContainer.querySelectorAll("[data-quick-veh]").forEach((btn) => {
+              btn.classList.toggle("active", btn.dataset.quickVeh === currentVal);
+            });
+          };
+
+          const renderVehiculoOptionsAndChips = (preserveSelectedValue = vehSelect.value) => {
+            const sorted = [...state.data.vehiculos].sort((a, b) => a.alias.localeCompare(b.alias));
+            vehSelect.innerHTML = `<option value="">— Ninguno —</option>${sorted
+              .map((v) => `<option value="${v.id_vehiculo}">${escapeHtml(v.alias)}</option>`)
+              .join("")}`;
+            vehSelect.value = preserveSelectedValue || "";
+            vehChipsContainer.style.marginBottom = sorted.length ? "8px" : "0";
+            vehChipsContainer.innerHTML = sorted
+              .map(
+                (v) =>
+                  `<button type="button" class="filter-pill ${vehSelect.value === String(v.id_vehiculo) ? "active" : ""}" data-quick-veh="${v.id_vehiculo}">${escapeHtml(v.alias)}</button>`
+              )
+              .join("");
+          };
+
+          vehChipsContainer.addEventListener("click", (e) => {
+            const chip = e.target.closest("[data-quick-veh]");
+            if (!chip) return;
+            const targetId = chip.dataset.quickVeh;
+            vehSelect.value = vehSelect.value === targetId ? "" : targetId;
+            syncVehChipsUI();
+          });
+
+          vehSelect.addEventListener("change", syncVehChipsUI);
+
+          document.getElementById("btn-toggle-inline-vehiculo")?.addEventListener("click", () => {
+            const isOpen = inlineVehBox.style.display !== "none";
+            inlineVehBox.style.display = isOpen ? "none" : "block";
+            if (!isOpen) inlineVehAliasInput.focus();
+          });
+
+          document.getElementById("btn-cancel-inline-vehiculo")?.addEventListener("click", () => {
+            inlineVehBox.style.display = "none";
+          });
+
+          const saveInlineVehiculo = async () => {
+            const alias = inlineVehAliasInput.value.trim();
+            if (!alias) {
+              showToast("Escribe el alias del vehículo", "error");
+              inlineVehAliasInput.focus();
+              return;
+            }
+            const saveBtn = document.getElementById("btn-save-inline-vehiculo");
+            saveBtn.disabled = true;
+            try {
+              const created = await dataService.saveRecord("vehiculos", "id_vehiculo", {
+                alias,
+                modelo: document.getElementById("inline-veh-modelo").value.trim() || null,
+                matricula: document.getElementById("inline-veh-matricula").value.trim() || null
+              });
+              if (created) {
+                state.data.vehiculos.push(created);
+                renderVehiculoOptionsAndChips(String(created.id_vehiculo));
+              }
+              inlineVehAliasInput.value = "";
+              document.getElementById("inline-veh-modelo").value = "";
+              document.getElementById("inline-veh-matricula").value = "";
+              inlineVehBox.style.display = "none";
+              showToast("Vehículo añadido y seleccionado", "success");
+            } catch (err) {
+              showToast(err.message || "No se pudo guardar el vehículo", "error");
+            } finally {
+              saveBtn.disabled = false;
+            }
+          };
+
+          document.getElementById("btn-save-inline-vehiculo")?.addEventListener("click", saveInlineVehiculo);
+          inlineVehAliasInput.addEventListener("keydown", (e) => {
+            if (e.key === "Enter") {
+              e.preventDefault();
+              saveInlineVehiculo();
+            }
+          });
+
+          const syncQuickChipsUI = () => {
+            const currentVal = comSelect.value;
+            chipsContainer.querySelectorAll("[data-quick-com]").forEach((btn) => {
+              btn.classList.toggle("active", btn.dataset.quickCom === currentVal);
+            });
+          };
+
+          const renderComercioOptionsAndChips = (catId, preserveSelectedValue = comSelect.value) => {
+            const sorted = getSortedComercios(catId);
+            comSelect.innerHTML = `<option value="">— Ninguno —</option>${sorted
+              .map((c) => `<option value="${c.id_comercio}">${escapeHtml(c.nombre)}</option>`)
+              .join("")}`;
+            comSelect.value = preserveSelectedValue || "";
+            chipsContainer.style.marginBottom = sorted.length ? "8px" : "0";
+            chipsContainer.innerHTML = sorted
+              .slice(0, 4)
+              .map(
+                (c) =>
+                  `<button type="button" class="filter-pill ${comSelect.value === String(c.id_comercio) ? "active" : ""}" data-quick-com="${c.id_comercio}">${escapeHtml(c.nombre)}</button>`
+              )
+              .join("");
+          };
+
+          chipsContainer.addEventListener("click", (e) => {
+            const chip = e.target.closest("[data-quick-com]");
+            if (!chip) return;
+            const targetId = chip.dataset.quickCom;
+            comSelect.value = comSelect.value === targetId ? "" : targetId;
+            syncQuickChipsUI();
+          });
+
+          comSelect.addEventListener("change", syncQuickChipsUI);
+
+          catSelect.addEventListener("change", () => {
+            activeCatId = Number(catSelect.value);
+            const subs = state.data.subcategorias.filter((s) => Number(s.id_categoria) === activeCatId);
+            subSelect.innerHTML = subs.length
+              ? subs.map((s) => `<option value="${s.id_subcategoria}">${escapeHtml(s.nombre)}</option>`).join("")
+              : `<option value="">Crea primero una subcategoría en Fijos</option>`;
+
+            renderComercioOptionsAndChips(activeCatId);
+
+            const shouldShowVeh = isVehicleCat(activeCatId);
+            vehGroup.style.display = shouldShowVeh ? "block" : "none";
+            if (!shouldShowVeh) {
+              vehSelect.value = "";
+              syncVehChipsUI();
+            }
+          });
+
+          document.getElementById("btn-toggle-inline-comercio")?.addEventListener("click", () => {
+            const isOpen = inlineBox.style.display !== "none";
+            inlineBox.style.display = isOpen ? "none" : "block";
+            if (!isOpen) inlineNameInput.focus();
+          });
+
+          document.getElementById("btn-cancel-inline-comercio")?.addEventListener("click", () => {
+            inlineBox.style.display = "none";
+          });
+
+          const saveInlineComercio = async () => {
+            const nombre = inlineNameInput.value.trim();
+            if (!nombre) {
+              showToast("Escribe el nombre del lugar", "error");
+              inlineNameInput.focus();
+              return;
+            }
+            const saveBtn = document.getElementById("btn-save-inline-comercio");
+            saveBtn.disabled = true;
+            try {
+              const created = await dataService.saveRecord("comercios", "id_comercio", {
+                nombre,
+                tipo_ubicacion: document.getElementById("inline-com-tipo").value,
+                ciudad: document.getElementById("inline-com-ciudad").value.trim() || null
+              });
+              if (created) {
+                state.data.comercios.push(created);
+                renderComercioOptionsAndChips(activeCatId, String(created.id_comercio));
+              }
+              inlineNameInput.value = "";
+              document.getElementById("inline-com-ciudad").value = "";
+              inlineBox.style.display = "none";
+              showToast("Lugar añadido y seleccionado", "success");
+            } catch (err) {
+              showToast(err.message || "No se pudo guardar el lugar", "error");
+            } finally {
+              saveBtn.disabled = false;
+            }
+          };
+
+          document.getElementById("btn-save-inline-comercio")?.addEventListener("click", saveInlineComercio);
+          inlineNameInput.addEventListener("keydown", (e) => {
+            if (e.key === "Enter") {
+              e.preventDefault();
+              saveInlineComercio();
+            }
+          });
+
+          document.getElementById("btn-view-cat-tx")?.addEventListener("click", () => {
+            state.txCategoryFilter = Number(activeCatId);
+            state.txFilter = "gastos";
+            state.tab = "transactions";
+            closeModal();
+            render();
+          });
+
+          document.getElementById("gasto-form").addEventListener("submit", async (e) => {
+            e.preventDefault();
+            const id_subcategoria = Number(subSelect.value);
+            if (!id_subcategoria) {
+              showToast("Selecciona o crea una subcategoría válida", "error");
+              return;
+            }
+            const btn = document.getElementById("btn-save-gasto");
+            btn.disabled = true;
+            try {
+              const vehVisible = vehGroup.style.display !== "none";
+              const payload = {
+                importe: Number(document.getElementById("gasto-importe").value),
+                id_subcategoria,
+                id_metodo: Number(document.getElementById("gasto-metodo").value),
+                fecha: document.getElementById("gasto-fecha").value,
+                id_comercio: comSelect.value ? Number(comSelect.value) : null,
+                id_vehiculo: vehVisible && vehSelect.value ? Number(vehSelect.value) : null,
+                descripcion: document.getElementById("gasto-descripcion").value.trim() || null,
+                es_gasto_fijo: document.getElementById("gasto-fijo").checked
+              };
+              await dataService.saveRecord("gastos", "id_gasto", payload, existing?.id_gasto || null);
+              closeModal();
+              showToast(existing ? "Gasto actualizado" : "Gasto guardado", "success");
+              await refreshData();
+            } catch (err) {
+              const msg = err.message || "No se pudo guardar el gasto";
+              const errBox = document.getElementById("gasto-error");
+              if (errBox) {
+                errBox.textContent = `Error: ${msg}`;
+                errBox.style.display = "block";
+              }
+              showToast(msg, "error");
+              btn.disabled = false;
+            }
+          });
+        });
       }
-    });
-  });
-}
 
 function openIngresoModal(existing = null) {
-  const fuenteCounts = new Map();
-  for (const i of state.data.ingresos) {
-    const fId = Number(i.id_fuente);
-    fuenteCounts.set(fId, (fuenteCounts.get(fId) || 0) + 1);
-  }
-  const getSortedFuentes = () =>
-    [...state.data.fuentes_ingreso].sort((a, b) => {
-      const diff = (fuenteCounts.get(Number(b.id_fuente)) || 0) - (fuenteCounts.get(Number(a.id_fuente)) || 0);
-      return diff !== 0 ? diff : a.nombre.localeCompare(b.nombre);
-    });
+        const fuenteCounts = new Map();
+        for (const i of state.data.ingresos) {
+          const fId = Number(i.id_fuente);
+          fuenteCounts.set(fId, (fuenteCounts.get(fId) || 0) + 1);
+        }
+        const getSortedFuentes = () =>
+          [...state.data.fuentes_ingreso].sort((a, b) => {
+            const diff = (fuenteCounts.get(Number(b.id_fuente)) || 0) - (fuenteCounts.get(Number(a.id_fuente)) || 0);
+            return diff !== 0 ? diff : a.nombre.localeCompare(b.nombre);
+          });
 
-  const sortedFuentes = getSortedFuentes();
-  const initialFuenteId = existing?.id_fuente
-    ? String(existing.id_fuente)
-    : String(sortedFuentes[0]?.id_fuente || "");
+        const sortedFuentes = getSortedFuentes();
+        const initialFuenteId = existing?.id_fuente
+          ? String(existing.id_fuente)
+          : String(sortedFuentes[0]?.id_fuente || "");
 
-  const html = `
+        const html = `
     <form id="ingreso-form">
       <div class="form-group">
         <label class="form-label" for="ing-importe">Importe</label>
@@ -1669,11 +1808,11 @@ function openIngresoModal(existing = null) {
         <div style="display:flex; gap:8px; align-items:center;">
           <select id="ing-fuente" class="form-select" style="flex:1;" required>
             ${sortedFuentes
-              .map(
-                (f) =>
-                  `<option value="${f.id_fuente}" ${initialFuenteId === String(f.id_fuente) ? "selected" : ""}>${escapeHtml(f.nombre)}</option>`
-              )
-              .join("")}
+            .map(
+              (f) =>
+                `<option value="${f.id_fuente}" ${initialFuenteId === String(f.id_fuente) ? "selected" : ""}>${escapeHtml(f.nombre)}</option>`
+            )
+            .join("")}
           </select>
           <button type="button" class="chip-btn primary" id="btn-toggle-inline-fuente" title="Añadir fuente rápida" style="height:40px; padding:0 12px; border-radius:10px;">
             ${renderIcon("plus", 16)}
@@ -1696,19 +1835,18 @@ function openIngresoModal(existing = null) {
           <label class="form-label" for="ing-metodo">Cuenta / Método</label>
           <select id="ing-metodo" class="form-select" required>
             ${state.data.metodos_pago
-              .map(
-                (m) =>
-                  `<option value="${m.id_metodo}" ${
-                    existing
-                      ? Number(existing.id_metodo) === Number(m.id_metodo)
-                        ? "selected"
-                        : ""
-                      : Number(state.selectedMetodoId) === Number(m.id_metodo)
-                      ? "selected"
-                      : ""
-                  }>${escapeHtml(m.nombre)}</option>`
-              )
-              .join("")}
+            .map(
+              (m) =>
+                `<option value="${m.id_metodo}" ${existing
+                  ? Number(existing.id_metodo) === Number(m.id_metodo)
+                    ? "selected"
+                    : ""
+                  : Number(state.selectedMetodoId) === Number(m.id_metodo)
+                    ? "selected"
+                    : ""
+                }>${escapeHtml(m.nombre)}</option>`
+            )
+            .join("")}
           </select>
         </div>
         <div class="form-group">
@@ -1735,140 +1873,139 @@ function openIngresoModal(existing = null) {
         ${existing ? "Actualizar ingreso" : "Guardar ingreso"}
       </button>
 
-      ${
-        !existing
-          ? `<button type="button" class="btn-secondary" id="btn-view-ingresos-tx" style="margin-top:8px;">
+      ${!existing
+            ? `<button type="button" class="btn-secondary" id="btn-view-ingresos-tx" style="margin-top:8px;">
               Ver movimientos de ingresos
             </button>`
-          : ""
-      }
+            : ""
+          }
     </form>
   `;
 
-  openModal(existing ? "Editar ingreso" : "Nuevo ingreso", html, () => {
-    const fuenteSelect = document.getElementById("ing-fuente");
-    const fuenteChips = document.getElementById("fuente-quick-chips");
-    const inlineBox = document.getElementById("inline-fuente-box");
-    const inlineInput = document.getElementById("inline-fuente-nombre");
+        openModal(existing ? "Editar ingreso" : "Nuevo ingreso", html, () => {
+          const fuenteSelect = document.getElementById("ing-fuente");
+          const fuenteChips = document.getElementById("fuente-quick-chips");
+          const inlineBox = document.getElementById("inline-fuente-box");
+          const inlineInput = document.getElementById("inline-fuente-nombre");
 
-    const syncFuenteChips = () => {
-      const val = fuenteSelect.value;
-      fuenteChips.querySelectorAll("[data-quick-fuente]").forEach((btn) => {
-        btn.classList.toggle("active", btn.dataset.quickFuente === val);
-      });
-    };
+          const syncFuenteChips = () => {
+            const val = fuenteSelect.value;
+            fuenteChips.querySelectorAll("[data-quick-fuente]").forEach((btn) => {
+              btn.classList.toggle("active", btn.dataset.quickFuente === val);
+            });
+          };
 
-    fuenteChips.addEventListener("click", (e) => {
-      const chip = e.target.closest("[data-quick-fuente]");
-      if (!chip) return;
-      fuenteSelect.value = chip.dataset.quickFuente;
-      syncFuenteChips();
-    });
+          fuenteChips.addEventListener("click", (e) => {
+            const chip = e.target.closest("[data-quick-fuente]");
+            if (!chip) return;
+            fuenteSelect.value = chip.dataset.quickFuente;
+            syncFuenteChips();
+          });
 
-    fuenteSelect.addEventListener("change", syncFuenteChips);
+          fuenteSelect.addEventListener("change", syncFuenteChips);
 
-    document.getElementById("btn-toggle-inline-fuente")?.addEventListener("click", () => {
-      const isOpen = inlineBox.style.display !== "none";
-      inlineBox.style.display = isOpen ? "none" : "block";
-      if (!isOpen) inlineInput.focus();
-    });
+          document.getElementById("btn-toggle-inline-fuente")?.addEventListener("click", () => {
+            const isOpen = inlineBox.style.display !== "none";
+            inlineBox.style.display = isOpen ? "none" : "block";
+            if (!isOpen) inlineInput.focus();
+          });
 
-    document.getElementById("btn-cancel-inline-fuente")?.addEventListener("click", () => {
-      inlineBox.style.display = "none";
-    });
+          document.getElementById("btn-cancel-inline-fuente")?.addEventListener("click", () => {
+            inlineBox.style.display = "none";
+          });
 
-    const saveInlineFuente = async () => {
-      const nombre = inlineInput.value.trim();
-      if (!nombre) {
-        showToast("Escribe el nombre de la fuente", "error");
-        inlineInput.focus();
-        return;
+          const saveInlineFuente = async () => {
+            const nombre = inlineInput.value.trim();
+            if (!nombre) {
+              showToast("Escribe el nombre de la fuente", "error");
+              inlineInput.focus();
+              return;
+            }
+            const saveBtn = document.getElementById("btn-save-inline-fuente");
+            saveBtn.disabled = true;
+            try {
+              const created = await dataService.saveRecord("fuentes_ingreso", "id_fuente", { nombre });
+              if (created) {
+                state.data.fuentes_ingreso.push(created);
+                const sorted = getSortedFuentes();
+                fuenteSelect.innerHTML = sorted
+                  .map((f) => `<option value="${f.id_fuente}">${escapeHtml(f.nombre)}</option>`)
+                  .join("");
+                fuenteSelect.value = String(created.id_fuente);
+                fuenteChips.innerHTML = sorted
+                  .slice(0, 4)
+                  .map(
+                    (f) =>
+                      `<button type="button" class="filter-pill ${fuenteSelect.value === String(f.id_fuente) ? "active" : ""}" data-quick-fuente="${f.id_fuente}">${escapeHtml(f.nombre)}</button>`
+                  )
+                  .join("");
+              }
+              inlineInput.value = "";
+              inlineBox.style.display = "none";
+              showToast("Fuente añadida y seleccionada", "success");
+            } catch (err) {
+              showToast(err.message || "No se pudo guardar la fuente", "error");
+            } finally {
+              saveBtn.disabled = false;
+            }
+          };
+
+          document.getElementById("btn-save-inline-fuente")?.addEventListener("click", saveInlineFuente);
+          inlineInput.addEventListener("keydown", (e) => {
+            if (e.key === "Enter") {
+              e.preventDefault();
+              saveInlineFuente();
+            }
+          });
+
+          document.getElementById("btn-view-ingresos-tx")?.addEventListener("click", () => {
+            state.txCategoryFilter = null;
+            state.txFilter = "ingresos";
+            state.tab = "transactions";
+            closeModal();
+            render();
+          });
+
+          document.getElementById("ingreso-form").addEventListener("submit", async (e) => {
+            e.preventDefault();
+            const btn = document.getElementById("btn-save-ingreso");
+            btn.disabled = true;
+            try {
+              const payload = {
+                importe: Number(document.getElementById("ing-importe").value),
+                id_fuente: Number(fuenteSelect.value),
+                id_metodo: Number(document.getElementById("ing-metodo").value),
+                fecha: document.getElementById("ing-fecha").value,
+                descripcion: document.getElementById("ing-descripcion").value.trim() || null,
+                es_ingreso_fijo: document.getElementById("ing-fijo").checked
+              };
+              await dataService.saveRecord("ingresos", "id_ingreso", payload, existing?.id_ingreso || null);
+              closeModal();
+              showToast(existing ? "Ingreso actualizado" : "Ingreso guardado", "success");
+              await refreshData();
+            } catch (err) {
+              const msg = err.message || "No se pudo guardar el ingreso";
+              const errBox = document.getElementById("ing-error");
+              if (errBox) {
+                errBox.textContent = `Error: ${msg}`;
+                errBox.style.display = "block";
+              }
+              showToast(msg, "error");
+              btn.disabled = false;
+            }
+          });
+        });
       }
-      const saveBtn = document.getElementById("btn-save-inline-fuente");
-      saveBtn.disabled = true;
-      try {
-        const created = await dataService.saveRecord("fuentes_ingreso", "id_fuente", { nombre });
-        if (created) {
-          state.data.fuentes_ingreso.push(created);
-          const sorted = getSortedFuentes();
-          fuenteSelect.innerHTML = sorted
-            .map((f) => `<option value="${f.id_fuente}">${escapeHtml(f.nombre)}</option>`)
-            .join("");
-          fuenteSelect.value = String(created.id_fuente);
-          fuenteChips.innerHTML = sorted
-            .slice(0, 4)
-            .map(
-              (f) =>
-                `<button type="button" class="filter-pill ${fuenteSelect.value === String(f.id_fuente) ? "active" : ""}" data-quick-fuente="${f.id_fuente}">${escapeHtml(f.nombre)}</button>`
-            )
-            .join("");
-        }
-        inlineInput.value = "";
-        inlineBox.style.display = "none";
-        showToast("Fuente añadida y seleccionada", "success");
-      } catch (err) {
-        showToast(err.message || "No se pudo guardar la fuente", "error");
-      } finally {
-        saveBtn.disabled = false;
-      }
-    };
-
-    document.getElementById("btn-save-inline-fuente")?.addEventListener("click", saveInlineFuente);
-    inlineInput.addEventListener("keydown", (e) => {
-      if (e.key === "Enter") {
-        e.preventDefault();
-        saveInlineFuente();
-      }
-    });
-
-    document.getElementById("btn-view-ingresos-tx")?.addEventListener("click", () => {
-      state.txCategoryFilter = null;
-      state.txFilter = "ingresos";
-      state.tab = "transactions";
-      closeModal();
-      render();
-    });
-
-    document.getElementById("ingreso-form").addEventListener("submit", async (e) => {
-      e.preventDefault();
-      const btn = document.getElementById("btn-save-ingreso");
-      btn.disabled = true;
-      try {
-        const payload = {
-          importe: Number(document.getElementById("ing-importe").value),
-          id_fuente: Number(fuenteSelect.value),
-          id_metodo: Number(document.getElementById("ing-metodo").value),
-          fecha: document.getElementById("ing-fecha").value,
-          descripcion: document.getElementById("ing-descripcion").value.trim() || null,
-          es_ingreso_fijo: document.getElementById("ing-fijo").checked
-        };
-        await dataService.saveRecord("ingresos", "id_ingreso", payload, existing?.id_ingreso || null);
-        closeModal();
-        showToast(existing ? "Ingreso actualizado" : "Ingreso guardado", "success");
-        await refreshData();
-      } catch (err) {
-        const msg = err.message || "No se pudo guardar el ingreso";
-        const errBox = document.getElementById("ing-error");
-        if (errBox) {
-          errBox.textContent = `Error: ${msg}`;
-          errBox.style.display = "block";
-        }
-        showToast(msg, "error");
-        btn.disabled = false;
-      }
-    });
-  });
-}
 
 function openMoreCategoriesModal() {
-  const { subMap } = buildLookupMaps();
-  const { gastos } = getMonthRecords();
-  const statsMap = getCategoryStatsForMonth(gastos, subMap);
+        const { subMap } = buildLookupMaps();
+        const { gastos } = getMonthRecords();
+        const statsMap = getCategoryStatsForMonth(gastos, subMap);
 
-  const listHtml = state.data.categorias
-    .map((c) => {
-      const total = statsMap.get(Number(c.id_categoria))?.total || 0;
-      return `
+        const listHtml = state.data.categorias
+          .map((c) => {
+            const total = statsMap.get(Number(c.id_categoria))?.total || 0;
+            return `
         <button type="button" class="tx-item" data-pick-cat="${c.id_categoria}" style="width:100%; text-align:left;">
           <span class="tx-icon" style="background:${escapeHtml(c.color_hex)};">${renderIcon(c.icono, 18)}</span>
           <span class="tx-body">
@@ -1877,29 +2014,29 @@ function openMoreCategoriesModal() {
           <span class="tx-amount" style="color:${escapeHtml(c.color_hex)};">${formatMoneyCompact(total)}</span>
         </button>
       `;
-    })
-    .join("");
+          })
+          .join("");
 
-  openModal(
-    "Todas las categorías",
-    `<div class="tx-list">${listHtml}</div>
+        openModal(
+          "Todas las categorías",
+          `<div class="tx-list">${listHtml}</div>
      <div style="margin-top:12px;">
        <button type="button" class="btn-primary" id="btn-modal-new-cat">+ Crear categoría personalizada</button>
      </div>`,
-    () => {
-      document.querySelectorAll("[data-pick-cat]").forEach((btn) => {
-        btn.addEventListener("click", () => {
-          const catId = Number(btn.dataset.pickCat);
-          openGastoModal({ preselectedCategoryId: catId });
-        });
-      });
-      document.getElementById("btn-modal-new-cat")?.addEventListener("click", openNewCategoriaModal);
-    }
-  );
-}
+          () => {
+            document.querySelectorAll("[data-pick-cat]").forEach((btn) => {
+              btn.addEventListener("click", () => {
+                const catId = Number(btn.dataset.pickCat);
+                openGastoModal({ preselectedCategoryId: catId });
+              });
+            });
+            document.getElementById("btn-modal-new-cat")?.addEventListener("click", openNewCategoriaModal);
+          }
+        );
+      }
 
 function openNewCategoriaModal() {
-  const html = `
+        const html = `
     <form id="cat-form">
       <div class="form-group">
         <label class="form-label" for="cat-nombre">Nombre de la categoría</label>
@@ -1920,58 +2057,58 @@ function openNewCategoriaModal() {
       <button type="submit" class="btn-primary">Guardar categoría</button>
     </form>
   `;
-  openModal("Nueva categoría", html, () => {
-    document.getElementById("cat-form").addEventListener("submit", async (e) => {
-      e.preventDefault();
-      try {
-        await dataService.saveRecord("categorias", "id_categoria", {
-          nombre: document.getElementById("cat-nombre").value.trim(),
-          icono: document.getElementById("cat-icono").value,
-          color_hex: document.getElementById("cat-color").value
+        openModal("Nueva categoría", html, () => {
+          document.getElementById("cat-form").addEventListener("submit", async (e) => {
+            e.preventDefault();
+            try {
+              await dataService.saveRecord("categorias", "id_categoria", {
+                nombre: document.getElementById("cat-nombre").value.trim(),
+                icono: document.getElementById("cat-icono").value,
+                color_hex: document.getElementById("cat-color").value
+              });
+              closeModal();
+              showToast("Categoría creada", "success");
+              await refreshData();
+            } catch (err) {
+              showToast(err.message, "error");
+            }
+          });
         });
-        closeModal();
-        showToast("Categoría creada", "success");
-        await refreshData();
-      } catch (err) {
-        showToast(err.message, "error");
       }
-    });
-  });
-}
 
 function openSimpleNameModal(title, table, idKey, placeholder, extraPayload = {}) {
-  openModal(
-    title,
-    `<form id="simple-form">
+        openModal(
+          title,
+          `<form id="simple-form">
       <div class="form-group">
         <label class="form-label" for="simple-name">Nombre</label>
         <input id="simple-name" class="form-input" placeholder="${escapeHtml(placeholder)}" required autofocus />
       </div>
       <button type="submit" class="btn-primary">Guardar</button>
     </form>`,
-    () => {
-      document.getElementById("simple-form").addEventListener("submit", async (e) => {
-        e.preventDefault();
-        try {
-          await dataService.saveRecord(table, idKey, {
-            nombre: document.getElementById("simple-name").value.trim(),
-            ...extraPayload
-          });
-          closeModal();
-          showToast("Guardado correctamente", "success");
-          await refreshData();
-        } catch (err) {
-          showToast(err.message, "error");
-        }
-      });
-    }
-  );
-}
+          () => {
+            document.getElementById("simple-form").addEventListener("submit", async (e) => {
+              e.preventDefault();
+              try {
+                await dataService.saveRecord(table, idKey, {
+                  nombre: document.getElementById("simple-name").value.trim(),
+                  ...extraPayload
+                });
+                closeModal();
+                showToast("Guardado correctamente", "success");
+                await refreshData();
+              } catch (err) {
+                showToast(err.message, "error");
+              }
+            });
+          }
+        );
+      }
 
 function openComercioModal() {
-  openModal(
-    "Nuevo lugar o establecimiento",
-    `<form id="comercio-form">
+        openModal(
+          "Nuevo lugar o establecimiento",
+          `<form id="comercio-form">
       <div class="form-group">
         <label class="form-label" for="com-nombre">Nombre</label>
         <input id="com-nombre" class="form-input" placeholder="Ej. Mercadona, Taller, Cafetería, Amazon" required />
@@ -1992,30 +2129,30 @@ function openComercioModal() {
       </div>
       <button type="submit" class="btn-primary">Guardar lugar</button>
     </form>`,
-    () => {
-      document.getElementById("comercio-form").addEventListener("submit", async (e) => {
-        e.preventDefault();
-        try {
-          await dataService.saveRecord("comercios", "id_comercio", {
-            nombre: document.getElementById("com-nombre").value.trim(),
-            tipo_ubicacion: document.getElementById("com-tipo").value,
-            ciudad: document.getElementById("com-ciudad").value.trim() || null
-          });
-          closeModal();
-          showToast("Lugar añadido", "success");
-          await refreshData();
-        } catch (err) {
-          showToast(err.message, "error");
-        }
-      });
-    }
-  );
-}
+          () => {
+            document.getElementById("comercio-form").addEventListener("submit", async (e) => {
+              e.preventDefault();
+              try {
+                await dataService.saveRecord("comercios", "id_comercio", {
+                  nombre: document.getElementById("com-nombre").value.trim(),
+                  tipo_ubicacion: document.getElementById("com-tipo").value,
+                  ciudad: document.getElementById("com-ciudad").value.trim() || null
+                });
+                closeModal();
+                showToast("Lugar añadido", "success");
+                await refreshData();
+              } catch (err) {
+                showToast(err.message, "error");
+              }
+            });
+          }
+        );
+      }
 
 function openVehiculoModal() {
-  openModal(
-    "Nuevo vehículo",
-    `<form id="vehiculo-form">
+        openModal(
+          "Nuevo vehículo",
+          `<form id="vehiculo-form">
       <div class="form-group">
         <label class="form-label" for="veh-alias">Alias</label>
         <input id="veh-alias" class="form-input" placeholder="Ej. Coche familiar" required />
@@ -2032,55 +2169,55 @@ function openVehiculoModal() {
       </div>
       <button type="submit" class="btn-primary">Guardar vehículo</button>
     </form>`,
-    () => {
-      document.getElementById("vehiculo-form").addEventListener("submit", async (e) => {
-        e.preventDefault();
-        try {
-          await dataService.saveRecord("vehiculos", "id_vehiculo", {
-            alias: document.getElementById("veh-alias").value.trim(),
-            modelo: document.getElementById("veh-modelo").value.trim() || null,
-            matricula: document.getElementById("veh-matricula").value.trim() || null
-          });
-          closeModal();
-          showToast("Vehículo añadido", "success");
-          await refreshData();
-        } catch (err) {
-          showToast(err.message, "error");
-        }
-      });
-    }
-  );
-}
+          () => {
+            document.getElementById("vehiculo-form").addEventListener("submit", async (e) => {
+              e.preventDefault();
+              try {
+                await dataService.saveRecord("vehiculos", "id_vehiculo", {
+                  alias: document.getElementById("veh-alias").value.trim(),
+                  modelo: document.getElementById("veh-modelo").value.trim() || null,
+                  matricula: document.getElementById("veh-matricula").value.trim() || null
+                });
+                closeModal();
+                showToast("Vehículo añadido", "success");
+                await refreshData();
+              } catch (err) {
+                showToast(err.message, "error");
+              }
+            });
+          }
+        );
+      }
 
 function openMonthPickerModal() {
-  openModal(
-    "Seleccionar mes",
-    `<form id="month-form">
+        openModal(
+          "Seleccionar mes",
+          `<form id="month-form">
       <div class="form-group">
         <label class="form-label" for="month-input">Mes y año</label>
         <input id="month-input" type="month" class="form-input" value="${escapeHtml(state.selectedMonth)}" required />
       </div>
       <button type="submit" class="btn-primary">Ir al mes</button>
     </form>`,
-    () => {
-      document.getElementById("month-form").addEventListener("submit", (e) => {
-        e.preventDefault();
-        const val = document.getElementById("month-input").value;
-        if (val) {
-          state.selectedMonth = val;
-          closeModal();
-          render();
-        }
-      });
-    }
-  );
-}
+          () => {
+            document.getElementById("month-form").addEventListener("submit", (e) => {
+              e.preventDefault();
+              const val = document.getElementById("month-input").value;
+              if (val) {
+                state.selectedMonth = val;
+                closeModal();
+                render();
+              }
+            });
+          }
+        );
+      }
 
 function openProfileModal() {
-  const isSupabase = dataService.mode === "supabase";
-  openModal(
-    "Tu cuenta",
-    `<div class="card" style="box-shadow:none; background:var(--bg-subtle);">
+        const isSupabase = dataService.mode === "supabase";
+        openModal(
+          "Tu cuenta",
+          `<div class="card" style="box-shadow:none; background:var(--bg-subtle);">
       <div style="font-size:0.82rem; color:var(--text-muted);">Modo actual</div>
       <div style="font-size:0.95rem; font-weight:700; margin-top:2px;">
         ${isSupabase ? "Conectado a Supabase (Multi-usuario)" : "Modo Demo Local"}
@@ -2089,47 +2226,52 @@ function openProfileModal() {
         Usuario: <strong>${escapeHtml(dataService.user?.email || "Invitado")}</strong>
       </div>
     </div>
-    ${
-      isSupabase
-        ? `<button type="button" class="btn-primary" id="btn-sign-out" style="margin-bottom:8px;">Cerrar sesión</button>`
-        : `<button type="button" class="btn-primary" id="btn-open-sb-from-profile" style="margin-bottom:8px;">Conectar a Supabase</button>
+    ${isSupabase
+            ? `<button type="button" class="btn-primary" id="btn-sign-out" style="margin-bottom:8px;">Cerrar sesión</button>`
+              ? `<button type="button" class="btn-secondary" id="btn-change-pass" style="margin-bottom:8px;">Cambiar contraseña</button>
+           <button type="button" class="btn-primary" id="btn-sign-out" style="margin-bottom:8px;">Cerrar sesión</button>`
+              : `<button type="button" class="btn-primary" id="btn-open-sb-from-profile" style="margin-bottom:8px;">Conectar a Supabase</button>
            <button type="button" class="btn-secondary" id="btn-reset-demo">Reiniciar datos de ejemplo</button>`
     }`,
-    () => {
-      document.getElementById("btn-sign-out")?.addEventListener("click", async () => {
-        await dataService.signOut();
-        closeModal();
-        showToast("Sesión cerrada");
-        render();
-      });
-      document.getElementById("btn-open-sb-from-profile")?.addEventListener("click", openSupabaseConfigModal);
-      document.getElementById("btn-reset-demo")?.addEventListener("click", async () => {
-        resetDemoDatabase();
-        closeModal();
-        showToast("Datos demo restaurados", "success");
-        await refreshData();
-      });
-    }
-  );
-}
+          () => {
+            document.getElementById("btn-change-pass")?.addEventListener("click", () => {
+              closeModal();
+              state.passwordRecovery = true;
+              render();
+            });
+            document.getElementById("btn-sign-out")?.addEventListener("click", async () => {
+              await dataService.signOut();
+              closeModal();
+              showToast("Sesión cerrada");
+              render();
+            });
+            document.getElementById("btn-open-sb-from-profile")?.addEventListener("click", openSupabaseConfigModal);
+            document.getElementById("btn-reset-demo")?.addEventListener("click", async () => {
+              resetDemoDatabase();
+              closeModal();
+              showToast("Datos demo restaurados", "success");
+              await refreshData();
+            });
+          }
+        );
+      }
 
 function openSupabaseConfigModal() {
-  const current = getSupabaseConfig();
-  const fromConfigFile = current?.source === "config.js";
-  openModal(
-    "Conexión con Supabase",
-    `<form id="sb-config-form">
+        const current = getSupabaseConfig();
+        const fromConfigFile = current?.source === "config.js";
+        openModal(
+          "Conexión con Supabase",
+          `<form id="sb-config-form">
       <p class="helper-note" style="margin-top:0; margin-bottom:12px;">
         Pega aquí la <strong>Project URL</strong> y la clave pública <strong>anon</strong> de tu proyecto Supabase
         (<em>Project Settings → API</em>) para guardar y sincronizar tus datos reales en la nube.
       </p>
-      ${
-        fromConfigFile
-          ? `<div class="mode-banner" style="border-radius:10px; margin-bottom:12px;">
+      ${fromConfigFile
+            ? `<div class="mode-banner" style="border-radius:10px; margin-bottom:12px;">
               <span>Credenciales cargadas desde <strong>config.js</strong>.</span>
             </div>`
-          : ""
-      }
+            : ""
+          }
       <div class="form-group">
         <label class="form-label" for="sb-url">SUPABASE URL</label>
         <input id="sb-url" type="url" class="form-input" placeholder="https://tuproyecto.supabase.co" value="${escapeHtml(current?.url || "")}" required />
@@ -2144,199 +2286,199 @@ function openSupabaseConfigModal() {
         Para compartir la app en GitHub Pages con otros usuarios, pega estos mismos dos valores dentro del archivo <code>config.js</code> y haz <code>git push</code>.
       </p>
     </form>`,
-    () => {
-      document.getElementById("sb-config-form").addEventListener("submit", async (e) => {
-        e.preventDefault();
-        saveLocalSupabaseConfig(
-          document.getElementById("sb-url").value,
-          document.getElementById("sb-key").value
+          () => {
+            document.getElementById("sb-config-form").addEventListener("submit", async (e) => {
+              e.preventDefault();
+              saveLocalSupabaseConfig(
+                document.getElementById("sb-url").value,
+                document.getElementById("sb-key").value
+              );
+              closeModal();
+              await boot();
+            });
+            document.getElementById("btn-use-demo").addEventListener("click", async () => {
+              clearLocalSupabaseConfig();
+              if (window.APP_CONFIG) {
+                window.APP_CONFIG.SUPABASE_URL = "";
+                window.APP_CONFIG.SUPABASE_ANON_KEY = "";
+              }
+              closeModal();
+              await boot();
+            });
+          }
         );
-        closeModal();
-        await boot();
-      });
-      document.getElementById("btn-use-demo").addEventListener("click", async () => {
-        clearLocalSupabaseConfig();
-        if (window.APP_CONFIG) {
-          window.APP_CONFIG.SUPABASE_URL = "";
-          window.APP_CONFIG.SUPABASE_ANON_KEY = "";
-        }
-        closeModal();
-        await boot();
-      });
-    }
-  );
-}
+      }
 
 /* ============================================================================
  * ENLACE DE EVENTOS DE CABECERA, NAVEGACIÓN Y PESTAÑAS
  * ============================================================================ */
 
 function bindGlobalHeaderAndNav() {
-  document.getElementById("btn-profile")?.addEventListener("click", openProfileModal);
-  document.getElementById("btn-supabase-settings")?.addEventListener("click", openSupabaseConfigModal);
-  document.getElementById("btn-connect-banner")?.addEventListener("click", openSupabaseConfigModal);
+        document.getElementById("btn-profile")?.addEventListener("click", openProfileModal);
+        document.getElementById("btn-supabase-settings")?.addEventListener("click", openSupabaseConfigModal);
+        document.getElementById("btn-connect-banner")?.addEventListener("click", openSupabaseConfigModal);
 
-  document.getElementById("account-filter-select")?.addEventListener("change", (e) => {
-    state.selectedMetodoId = e.target.value;
-    render();
-  });
+        document.getElementById("account-filter-select")?.addEventListener("change", (e) => {
+          state.selectedMetodoId = e.target.value;
+          render();
+        });
 
-  document.getElementById("btn-prev-month")?.addEventListener("click", () => {
-    const step = state.periodMode === "year" ? -12 : -1;
-    state.selectedMonth = shiftMonth(state.selectedMonth, step);
-    render();
-  });
-  document.getElementById("btn-next-month")?.addEventListener("click", () => {
-    const step = state.periodMode === "year" ? 12 : 1;
-    state.selectedMonth = shiftMonth(state.selectedMonth, step);
-    render();
-  });
-  document.getElementById("btn-pick-month")?.addEventListener("click", openMonthPickerModal);
+        document.getElementById("btn-prev-month")?.addEventListener("click", () => {
+          const step = state.periodMode === "year" ? -12 : -1;
+          state.selectedMonth = shiftMonth(state.selectedMonth, step);
+          render();
+        });
+        document.getElementById("btn-next-month")?.addEventListener("click", () => {
+          const step = state.periodMode === "year" ? 12 : 1;
+          state.selectedMonth = shiftMonth(state.selectedMonth, step);
+          render();
+        });
+        document.getElementById("btn-pick-month")?.addEventListener("click", openMonthPickerModal);
 
-  document.querySelectorAll("[data-period-mode]").forEach((btn) => {
-    btn.addEventListener("click", () => {
-      state.periodMode = btn.dataset.periodMode;
-      if (state.periodMode === "all") {
-        state.txAllHistory = true;
-      } else {
-        state.txAllHistory = false;
+        document.querySelectorAll("[data-period-mode]").forEach((btn) => {
+          btn.addEventListener("click", () => {
+            state.periodMode = btn.dataset.periodMode;
+            if (state.periodMode === "all") {
+              state.txAllHistory = true;
+            } else {
+              state.txAllHistory = false;
+            }
+            render();
+          });
+        });
+
+        document.querySelectorAll(".nav-item[data-tab]").forEach((btn) => {
+          btn.addEventListener("click", () => {
+            state.tab = btn.dataset.tab;
+            render();
+          });
+        });
       }
-      render();
-    });
-  });
-
-  document.querySelectorAll(".nav-item[data-tab]").forEach((btn) => {
-    btn.addEventListener("click", () => {
-      state.tab = btn.dataset.tab;
-      render();
-    });
-  });
-}
 
 function bindDeleteButtons() {
-  document.querySelectorAll("[data-del-table]").forEach((btn) => {
-    btn.addEventListener("click", async () => {
-      const table = btn.dataset.delTable;
-      const key = btn.dataset.delKey;
-      const id = Number(btn.dataset.delId);
-      if (!confirm("¿Seguro que quieres eliminar este elemento?")) return;
-      try {
-        await dataService.deleteRecord(table, key, id);
-        showToast("Eliminado correctamente", "success");
-        await refreshData();
-      } catch (err) {
-        showToast(`No se pudo eliminar: ${err.message}`, "error");
+        document.querySelectorAll("[data-del-table]").forEach((btn) => {
+          btn.addEventListener("click", async () => {
+            const table = btn.dataset.delTable;
+            const key = btn.dataset.delKey;
+            const id = Number(btn.dataset.delId);
+            if (!confirm("¿Seguro que quieres eliminar este elemento?")) return;
+            try {
+              await dataService.deleteRecord(table, key, id);
+              showToast("Eliminado correctamente", "success");
+              await refreshData();
+            } catch (err) {
+              showToast(`No se pudo eliminar: ${err.message}`, "error");
+            }
+          });
+        });
       }
-    });
-  });
-}
 
 function bindActiveTabEvents() {
-  if (state.tab === "categories") {
-    document.querySelectorAll(".cat-tile[data-cat-id]").forEach((btn) => {
-      btn.addEventListener("click", () => {
-        openGastoModal({ preselectedCategoryId: Number(btn.dataset.catId) });
-      });
-    });
-    document.getElementById("donut-add-expense")?.addEventListener("click", () => openGastoModal());
-    document.getElementById("quick-add-expense")?.addEventListener("click", () => openGastoModal());
-    document.getElementById("donut-add-income")?.addEventListener("click", () => openIngresoModal());
-    document.getElementById("quick-add-income")?.addEventListener("click", () => openIngresoModal());
-    document.getElementById("tile-add-income")?.addEventListener("click", () => openIngresoModal());
-    document.getElementById("tile-more-categories")?.addEventListener("click", openMoreCategoriesModal);
-  }
-
-  if (state.tab === "accounts") {
-    document.getElementById("btn-add-metodo")?.addEventListener("click", () =>
-      openSimpleNameModal("Nuevo método de pago", "metodos_pago", "id_metodo", "Ej. Cuenta Ahorro, Revolut")
-    );
-    document.getElementById("btn-add-comercio")?.addEventListener("click", openComercioModal);
-    document.getElementById("btn-add-vehiculo")?.addEventListener("click", openVehiculoModal);
-    bindDeleteButtons();
-  }
-
-  if (state.tab === "transactions") {
-    document.getElementById("btn-tx-add-gasto")?.addEventListener("click", () => openGastoModal());
-    document.getElementById("btn-tx-add-ingreso")?.addEventListener("click", () => openIngresoModal());
-    document.getElementById("btn-clear-cat-filter")?.addEventListener("click", () => {
-      state.txCategoryFilter = null;
-      render();
-    });
-    document.querySelectorAll("[data-tx-filter]").forEach((btn) => {
-      btn.addEventListener("click", () => {
-        state.txFilter = btn.dataset.txFilter;
-        render();
-      });
-    });
-    document.querySelectorAll("[data-tx-scope]").forEach((btn) => {
-      btn.addEventListener("click", () => {
-        state.txAllHistory = btn.dataset.txScope === "all";
-        if (!state.txAllHistory && state.periodMode === "all") {
-          state.periodMode = "month";
+        if (state.tab === "categories") {
+          document.querySelectorAll(".cat-tile[data-cat-id]").forEach((btn) => {
+            btn.addEventListener("click", () => {
+              openGastoModal({ preselectedCategoryId: Number(btn.dataset.catId) });
+            });
+          });
+          document.getElementById("donut-add-expense")?.addEventListener("click", () => openGastoModal());
+          document.getElementById("quick-add-expense")?.addEventListener("click", () => openGastoModal());
+          document.getElementById("donut-add-income")?.addEventListener("click", () => openIngresoModal());
+          document.getElementById("quick-add-income")?.addEventListener("click", () => openIngresoModal());
+          document.getElementById("tile-add-income")?.addEventListener("click", () => openIngresoModal());
+          document.getElementById("tile-more-categories")?.addEventListener("click", openMoreCategoriesModal);
         }
-        render();
-      });
-    });
-    document.getElementById("tx-search-input")?.addEventListener("input", (e) => {
-      state.txSearch = e.target.value;
-      const pos = e.target.selectionStart;
-      render();
-      const input = document.getElementById("tx-search-input");
-      if (input) {
-        input.focus();
-        input.setSelectionRange(pos, pos);
+
+        if (state.tab === "accounts") {
+          document.getElementById("btn-add-metodo")?.addEventListener("click", () =>
+            openSimpleNameModal("Nuevo método de pago", "metodos_pago", "id_metodo", "Ej. Cuenta Ahorro, Revolut")
+          );
+          document.getElementById("btn-add-comercio")?.addEventListener("click", openComercioModal);
+          document.getElementById("btn-add-vehiculo")?.addEventListener("click", openVehiculoModal);
+          bindDeleteButtons();
+        }
+
+        if (state.tab === "transactions") {
+          document.getElementById("btn-tx-add-gasto")?.addEventListener("click", () => openGastoModal());
+          document.getElementById("btn-tx-add-ingreso")?.addEventListener("click", () => openIngresoModal());
+          document.getElementById("btn-clear-cat-filter")?.addEventListener("click", () => {
+            state.txCategoryFilter = null;
+            render();
+          });
+          document.querySelectorAll("[data-tx-filter]").forEach((btn) => {
+            btn.addEventListener("click", () => {
+              state.txFilter = btn.dataset.txFilter;
+              render();
+            });
+          });
+          document.querySelectorAll("[data-tx-scope]").forEach((btn) => {
+            btn.addEventListener("click", () => {
+              state.txAllHistory = btn.dataset.txScope === "all";
+              if (!state.txAllHistory && state.periodMode === "all") {
+                state.periodMode = "month";
+              }
+              render();
+            });
+          });
+          document.getElementById("tx-search-input")?.addEventListener("input", (e) => {
+            state.txSearch = e.target.value;
+            const pos = e.target.selectionStart;
+            render();
+            const input = document.getElementById("tx-search-input");
+            if (input) {
+              input.focus();
+              input.setSelectionRange(pos, pos);
+            }
+          });
+
+          document.querySelectorAll("[data-edit-id]").forEach((btn) => {
+            btn.addEventListener("click", () => {
+              const type = btn.dataset.editType;
+              const id = Number(btn.dataset.editId);
+              if (type === "gasto") {
+                const item = state.data.gastos.find((g) => g.id_gasto === id);
+                if (item) openGastoModal({ existing: item });
+              } else {
+                const item = state.data.ingresos.find((i) => i.id_ingreso === id);
+                if (item) openIngresoModal(item);
+              }
+            });
+          });
+
+          document.querySelectorAll("[data-del-tx-id]").forEach((btn) => {
+            btn.addEventListener("click", async () => {
+              const type = btn.dataset.delTxType;
+              const id = Number(btn.dataset.delTxId);
+              if (!confirm("¿Eliminar este movimiento?")) return;
+              try {
+                if (type === "gasto") {
+                  await dataService.deleteRecord("gastos", "id_gasto", id);
+                } else {
+                  await dataService.deleteRecord("ingresos", "id_ingreso", id);
+                }
+                showToast("Movimiento eliminado", "success");
+                await refreshData();
+              } catch (err) {
+                showToast(err.message, "error");
+              }
+            });
+          });
+        }
+
+        if (state.tab === "catalogs") {
+          document.getElementById("btn-add-categoria")?.addEventListener("click", openNewCategoriaModal);
+          document.getElementById("btn-add-fuente")?.addEventListener("click", () =>
+            openSimpleNameModal("Nueva fuente de ingreso", "fuentes_ingreso", "id_fuente", "Ej. Clases particulares")
+          );
+          document.querySelectorAll("[data-add-sub-cat]").forEach((btn) => {
+            btn.addEventListener("click", () => {
+              const id_categoria = Number(btn.dataset.addSubCat);
+              openSimpleNameModal("Nueva subcategoría", "subcategorias", "id_subcategoria", "Ej. Veterinario", {
+                id_categoria
+              });
+            });
+          });
+          bindDeleteButtons();
+        }
       }
-    });
-
-    document.querySelectorAll("[data-edit-id]").forEach((btn) => {
-      btn.addEventListener("click", () => {
-        const type = btn.dataset.editType;
-        const id = Number(btn.dataset.editId);
-        if (type === "gasto") {
-          const item = state.data.gastos.find((g) => g.id_gasto === id);
-          if (item) openGastoModal({ existing: item });
-        } else {
-          const item = state.data.ingresos.find((i) => i.id_ingreso === id);
-          if (item) openIngresoModal(item);
-        }
-      });
-    });
-
-    document.querySelectorAll("[data-del-tx-id]").forEach((btn) => {
-      btn.addEventListener("click", async () => {
-        const type = btn.dataset.delTxType;
-        const id = Number(btn.dataset.delTxId);
-        if (!confirm("¿Eliminar este movimiento?")) return;
-        try {
-          if (type === "gasto") {
-            await dataService.deleteRecord("gastos", "id_gasto", id);
-          } else {
-            await dataService.deleteRecord("ingresos", "id_ingreso", id);
-          }
-          showToast("Movimiento eliminado", "success");
-          await refreshData();
-        } catch (err) {
-          showToast(err.message, "error");
-        }
-      });
-    });
-  }
-
-  if (state.tab === "catalogs") {
-    document.getElementById("btn-add-categoria")?.addEventListener("click", openNewCategoriaModal);
-    document.getElementById("btn-add-fuente")?.addEventListener("click", () =>
-      openSimpleNameModal("Nueva fuente de ingreso", "fuentes_ingreso", "id_fuente", "Ej. Clases particulares")
-    );
-    document.querySelectorAll("[data-add-sub-cat]").forEach((btn) => {
-      btn.addEventListener("click", () => {
-        const id_categoria = Number(btn.dataset.addSubCat);
-        openSimpleNameModal("Nueva subcategoría", "subcategorias", "id_subcategoria", "Ej. Veterinario", {
-          id_categoria
-        });
-      });
-    });
-    bindDeleteButtons();
-  }
-}
 
 boot();
