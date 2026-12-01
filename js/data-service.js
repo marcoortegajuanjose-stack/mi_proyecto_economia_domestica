@@ -431,23 +431,28 @@ class DataService {
     if (this.mode === "demo") {
       const db = loadDemoDb();
       const rows = db[table];
+      let savedRow = null;
       if (existingId) {
         const idx = rows.findIndex((r) => r[idKey] === existingId);
-        if (idx >= 0) rows[idx] = { ...rows[idx], ...payload };
+        if (idx >= 0) {
+          rows[idx] = { ...rows[idx], ...payload };
+          savedRow = rows[idx];
+        }
       } else {
-        rows.push({
+        savedRow = {
           ...payload,
           [idKey]: nextId(rows, idKey),
           user_id: "demo-user",
           created_at: new Date().toISOString()
-        });
+        };
+        rows.push(savedRow);
       }
       saveDemoDb(db);
-      return;
+      return savedRow;
     }
 
     if (existingId) {
-      const { error } = await this.supabase
+      const { data, error } = await this.supabase
         .from(table)
         .update(payload)
         .eq(idKey, existingId)
@@ -456,13 +461,15 @@ class DataService {
         console.error(`Supabase update error (${table}):`, error);
         throw error;
       }
+      return data?.[0] || null;
     } else {
       const row = { ...payload, user_id: this.user.id };
-      const { error } = await this.supabase.from(table).insert(row).select();
+      const { data, error } = await this.supabase.from(table).insert(row).select();
       if (error) {
         console.error(`Supabase insert error (${table}):`, error);
         throw error;
       }
+      return data?.[0] || null;
     }
   }
 

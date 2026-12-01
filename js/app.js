@@ -1,11 +1,11 @@
-import { renderIcon, CATEGORY_ICON_OPTIONS } from "./icons.js?v=2";
+import { renderIcon, CATEGORY_ICON_OPTIONS } from "./icons.js?v=3";
 import {
   dataService,
   getSupabaseConfig,
   saveLocalSupabaseConfig,
   clearLocalSupabaseConfig,
   resetDemoDatabase
-} from "./data-service.js?v=2";
+} from "./data-service.js?v=3";
 
 const MONTHS_ES = [
   "Enero", "Febrero", "Marzo", "Abril", "Mayo", "Junio",
@@ -1122,14 +1122,23 @@ function renderOverviewTab() {
  * ============================================================================ */
 
 function openGastoModal({ preselectedCategoryId = null, existing = null } = {}) {
-  const { subMap } = buildLookupMaps();
-  const initialSub = existing ? subMap.get(existing.id_subcategoria) : null;
+  const { catMap, subMap } = buildLookupMaps();
+  const initialSub = existing ? subMap.get(Number(existing.id_subcategoria)) : null;
   let activeCatId = existing
     ? initialSub?.id_categoria
     : preselectedCategoryId || state.data.categorias[0]?.id_categoria;
 
+  const isVehicleCat = (catId) => {
+    const cat = catMap.get(Number(catId));
+    if (!cat) return false;
+    return cat.icono === "car" || /veh[ií]culo/i.test(cat.nombre || "");
+  };
+
+  const showVehicleInitially =
+    isVehicleCat(activeCatId) || Boolean(existing?.id_vehiculo);
+
   const renderFormBody = () => {
-    const subs = state.data.subcategorias.filter((s) => s.id_categoria === Number(activeCatId));
+    const subs = state.data.subcategorias.filter((s) => Number(s.id_categoria) === Number(activeCatId));
     return `
       <form id="gasto-form">
         <div class="form-group">
@@ -1157,7 +1166,7 @@ function openGastoModal({ preselectedCategoryId = null, existing = null } = {}) 
                   ? subs
                       .map(
                         (s) =>
-                          `<option value="${s.id_subcategoria}" ${existing && existing.id_subcategoria === s.id_subcategoria ? "selected" : ""}>${escapeHtml(s.nombre)}</option>`
+                          `<option value="${s.id_subcategoria}" ${existing && Number(existing.id_subcategoria) === Number(s.id_subcategoria) ? "selected" : ""}>${escapeHtml(s.nombre)}</option>`
                       )
                       .join("")
                   : `<option value="">Sin subcategorías</option>`
@@ -1175,10 +1184,10 @@ function openGastoModal({ preselectedCategoryId = null, existing = null } = {}) 
                   (m) =>
                     `<option value="${m.id_metodo}" ${
                       existing
-                        ? existing.id_metodo === m.id_metodo
+                        ? Number(existing.id_metodo) === Number(m.id_metodo)
                           ? "selected"
                           : ""
-                        : Number(state.selectedMetodoId) === m.id_metodo
+                        : Number(state.selectedMetodoId) === Number(m.id_metodo)
                         ? "selected"
                         : ""
                     }>${escapeHtml(m.nombre)}</option>`
@@ -1192,31 +1201,53 @@ function openGastoModal({ preselectedCategoryId = null, existing = null } = {}) 
           </div>
         </div>
 
-        <div class="form-row-2">
-          <div class="form-group">
-            <label class="form-label" for="gasto-comercio">Comercio (opcional)</label>
-            <select id="gasto-comercio" class="form-select">
+        <div class="form-group">
+          <label class="form-label" for="gasto-comercio">Comercio (opcional)</label>
+          <div style="display:flex; gap:8px; align-items:center;">
+            <select id="gasto-comercio" class="form-select" style="flex:1;">
               <option value="">— Ninguno —</option>
               ${state.data.comercios
                 .map(
                   (c) =>
-                    `<option value="${c.id_comercio}" ${existing && existing.id_comercio === c.id_comercio ? "selected" : ""}>${escapeHtml(c.nombre)}</option>`
+                    `<option value="${c.id_comercio}" ${existing && Number(existing.id_comercio) === Number(c.id_comercio) ? "selected" : ""}>${escapeHtml(c.nombre)}</option>`
                 )
                 .join("")}
             </select>
+            <button type="button" class="chip-btn primary" id="btn-toggle-inline-comercio" title="Crear comercio rápido" style="height:40px; padding:0 12px; border-radius:10px;">
+              ${renderIcon("plus", 16)}
+            </button>
           </div>
-          <div class="form-group">
-            <label class="form-label" for="gasto-vehiculo">Vehículo (opcional)</label>
-            <select id="gasto-vehiculo" class="form-select">
-              <option value="">— Ninguno —</option>
-              ${state.data.vehiculos
-                .map(
-                  (v) =>
-                    `<option value="${v.id_vehiculo}" ${existing && existing.id_vehiculo === v.id_vehiculo ? "selected" : ""}>${escapeHtml(v.alias)}</option>`
-                )
-                .join("")}
-            </select>
+
+          <div id="inline-comercio-box" class="card" style="display:none; margin-top:8px; margin-bottom:0; padding:10px; background:var(--bg-subtle); box-shadow:none;">
+            <div class="form-group" style="margin-bottom:8px;">
+              <input id="inline-com-nombre" type="text" class="form-input" placeholder="Nombre del comercio (ej. Mercadona, Amazon)" />
+            </div>
+            <div class="form-row-2" style="margin-bottom:8px;">
+              <select id="inline-com-tipo" class="form-select">
+                <option value="Físico">Físico</option>
+                <option value="Internet">Internet</option>
+                <option value="Domiciliado">Domiciliado</option>
+              </select>
+              <input id="inline-com-ciudad" type="text" class="form-input" placeholder="Ciudad (opcional)" />
+            </div>
+            <div style="display:flex; gap:8px;">
+              <button type="button" class="chip-btn primary" id="btn-save-inline-comercio" style="flex:1; justify-content:center; padding:8px;">Guardar comercio</button>
+              <button type="button" class="chip-btn" id="btn-cancel-inline-comercio" style="padding:8px 12px;">Cancelar</button>
+            </div>
           </div>
+        </div>
+
+        <div id="gasto-vehiculo-group" class="form-group" style="display:${showVehicleInitially ? "block" : "none"};">
+          <label class="form-label" for="gasto-vehiculo">Vehículo (opcional)</label>
+          <select id="gasto-vehiculo" class="form-select">
+            <option value="">— Ninguno —</option>
+            ${state.data.vehiculos
+              .map(
+                (v) =>
+                  `<option value="${v.id_vehiculo}" ${existing && Number(existing.id_vehiculo) === Number(v.id_vehiculo) ? "selected" : ""}>${escapeHtml(v.alias)}</option>`
+              )
+              .join("")}
+          </select>
         </div>
 
         <div class="form-group">
@@ -1251,13 +1282,68 @@ function openGastoModal({ preselectedCategoryId = null, existing = null } = {}) 
   openModal(existing ? "Editar gasto" : "Nuevo gasto", renderFormBody(), () => {
     const catSelect = document.getElementById("gasto-categoria");
     const subSelect = document.getElementById("gasto-subcategoria");
+    const vehGroup = document.getElementById("gasto-vehiculo-group");
+    const vehSelect = document.getElementById("gasto-vehiculo");
+    const comSelect = document.getElementById("gasto-comercio");
+    const inlineBox = document.getElementById("inline-comercio-box");
+    const inlineNameInput = document.getElementById("inline-com-nombre");
 
     catSelect.addEventListener("change", () => {
       activeCatId = Number(catSelect.value);
-      const subs = state.data.subcategorias.filter((s) => s.id_categoria === activeCatId);
+      const subs = state.data.subcategorias.filter((s) => Number(s.id_categoria) === activeCatId);
       subSelect.innerHTML = subs.length
         ? subs.map((s) => `<option value="${s.id_subcategoria}">${escapeHtml(s.nombre)}</option>`).join("")
         : `<option value="">Crea primero una subcategoría en Fijos</option>`;
+
+      const shouldShowVeh = isVehicleCat(activeCatId);
+      vehGroup.style.display = shouldShowVeh ? "block" : "none";
+      if (!shouldShowVeh) {
+        vehSelect.value = "";
+      }
+    });
+
+    document.getElementById("btn-toggle-inline-comercio")?.addEventListener("click", () => {
+      const isOpen = inlineBox.style.display !== "none";
+      inlineBox.style.display = isOpen ? "none" : "block";
+      if (!isOpen) inlineNameInput.focus();
+    });
+
+    document.getElementById("btn-cancel-inline-comercio")?.addEventListener("click", () => {
+      inlineBox.style.display = "none";
+    });
+
+    document.getElementById("btn-save-inline-comercio")?.addEventListener("click", async () => {
+      const nombre = inlineNameInput.value.trim();
+      if (!nombre) {
+        showToast("Escribe el nombre del comercio", "error");
+        inlineNameInput.focus();
+        return;
+      }
+      const saveBtn = document.getElementById("btn-save-inline-comercio");
+      saveBtn.disabled = true;
+      try {
+        const created = await dataService.saveRecord("comercios", "id_comercio", {
+          nombre,
+          tipo_ubicacion: document.getElementById("inline-com-tipo").value,
+          ciudad: document.getElementById("inline-com-ciudad").value.trim() || null
+        });
+        if (created) {
+          state.data.comercios.push(created);
+          state.data.comercios.sort((a, b) => a.nombre.localeCompare(b.nombre));
+          comSelect.innerHTML = `<option value="">— Ninguno —</option>${state.data.comercios
+            .map((c) => `<option value="${c.id_comercio}">${escapeHtml(c.nombre)}</option>`)
+            .join("")}`;
+          comSelect.value = String(created.id_comercio);
+        }
+        inlineNameInput.value = "";
+        document.getElementById("inline-com-ciudad").value = "";
+        inlineBox.style.display = "none";
+        showToast("Comercio añadido y seleccionado", "success");
+      } catch (err) {
+        showToast(err.message || "No se pudo guardar el comercio", "error");
+      } finally {
+        saveBtn.disabled = false;
+      }
     });
 
     document.getElementById("btn-view-cat-tx")?.addEventListener("click", () => {
@@ -1278,17 +1364,14 @@ function openGastoModal({ preselectedCategoryId = null, existing = null } = {}) 
       const btn = document.getElementById("btn-save-gasto");
       btn.disabled = true;
       try {
+        const vehVisible = vehGroup.style.display !== "none";
         const payload = {
           importe: Number(document.getElementById("gasto-importe").value),
           id_subcategoria,
           id_metodo: Number(document.getElementById("gasto-metodo").value),
           fecha: document.getElementById("gasto-fecha").value,
-          id_comercio: document.getElementById("gasto-comercio").value
-            ? Number(document.getElementById("gasto-comercio").value)
-            : null,
-          id_vehiculo: document.getElementById("gasto-vehiculo").value
-            ? Number(document.getElementById("gasto-vehiculo").value)
-            : null,
+          id_comercio: comSelect.value ? Number(comSelect.value) : null,
+          id_vehiculo: vehVisible && vehSelect.value ? Number(vehSelect.value) : null,
           descripcion: document.getElementById("gasto-descripcion").value.trim() || null,
           es_gasto_fijo: document.getElementById("gasto-fijo").checked
         };
