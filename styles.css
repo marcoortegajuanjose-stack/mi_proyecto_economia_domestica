@@ -199,6 +199,38 @@ button {
   line-height: 1.15;
 }
 
+.balance-caption {
+  font-size: 0.7rem;
+  font-weight: 500;
+  color: rgba(255, 255, 255, 0.78);
+  margin-top: 2px;
+}
+
+.period-switch {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  margin-top: 8px;
+}
+
+.period-chip {
+  padding: 3px 12px;
+  border-radius: 999px;
+  font-size: 0.7rem;
+  font-weight: 600;
+  color: rgba(255, 255, 255, 0.78);
+  background: rgba(255, 255, 255, 0.1);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  transition: background 0.15s ease, color 0.15s ease;
+}
+
+.period-chip.active {
+  background: #ffffff;
+  color: var(--purple-dark);
+  border-color: #ffffff;
+}
+
 .month-row {
   display: flex;
   align-items: center;

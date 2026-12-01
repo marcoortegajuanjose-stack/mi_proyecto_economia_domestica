@@ -1,11 +1,11 @@
-import { renderIcon, CATEGORY_ICON_OPTIONS } from "./icons.js?v=8";
+import { renderIcon, CATEGORY_ICON_OPTIONS } from "./icons.js?v=9";
 import {
   dataService,
   getSupabaseConfig,
   saveLocalSupabaseConfig,
   clearLocalSupabaseConfig,
   resetDemoDatabase
-} from "./data-service.js?v=8";
+} from "./data-service.js?v=9";
 
 const MONTHS_ES = [
   "Enero", "Febrero", "Marzo", "Abril", "Mayo", "Junio",
@@ -14,6 +14,7 @@ const MONTHS_ES = [
 
 const state = {
   tab: "categories", // accounts | categories | transactions | catalogs | overview
+  periodMode: "month", // month | year | all
   selectedMonth: currentYearMonth(),
   selectedMetodoId: "all", // "all" or numeric id_metodo
   txFilter: "all", // all | gastos | ingresos | fijos
@@ -150,20 +151,34 @@ function filterByMetodo(items) {
   return items.filter((item) => Number(item.id_metodo) === id);
 }
 
+function getPeriodPrefix() {
+  if (state.periodMode === "month") return state.selectedMonth;
+  if (state.periodMode === "year") return state.selectedMonth.slice(0, 4);
+  return "";
+}
+
+function getPeriodLabel() {
+  if (state.periodMode === "month") return formatMonthLabel(state.selectedMonth);
+  if (state.periodMode === "year") return `Año ${state.selectedMonth.slice(0, 4)}`;
+  return "Todo el historial";
+}
+
 function getMonthRecords() {
+  const prefix = getPeriodPrefix();
   const gastos = filterByMetodo(state.data.gastos).filter((g) =>
-    String(g.fecha).startsWith(state.selectedMonth)
+    prefix ? String(g.fecha).startsWith(prefix) : true
   );
   const ingresos = filterByMetodo(state.data.ingresos).filter((i) =>
-    String(i.fecha).startsWith(state.selectedMonth)
+    prefix ? String(i.fecha).startsWith(prefix) : true
   );
   return { gastos, ingresos };
 }
 
 function getTotalAccountBalance() {
-  const ingresos = filterByMetodo(state.data.ingresos).reduce((s, r) => s + Number(r.importe || 0), 0);
-  const gastos = filterByMetodo(state.data.gastos).reduce((s, r) => s + Number(r.importe || 0), 0);
-  return ingresos - gastos;
+  const { gastos, ingresos } = getMonthRecords();
+  const totalIn = ingresos.reduce((s, r) => s + Number(r.importe || 0), 0);
+  const totalOut = gastos.reduce((s, r) => s + Number(r.importe || 0), 0);
+  return totalIn - totalOut;
 }
 
 function getCategoryStatsForMonth(gastosMonth, subMap) {
@@ -278,6 +293,9 @@ function render() {
             ${renderIcon("chevron-down", 14)}
           </div>
           <div class="balance-amount">${formatMoney(balance)}</div>
+          <div class="balance-caption">
+            ${state.periodMode === "all" ? "Saldo acumulado total" : `Balance · ${escapeHtml(getPeriodLabel())}`}
+          </div>
         </div>
 
         <button class="header-icon-btn" id="btn-supabase-settings" title="Conexión Supabase">
@@ -285,18 +303,33 @@ function render() {
         </button>
       </div>
 
-      <div class="month-row">
-        <button class="month-nav-btn" id="btn-prev-month" aria-label="Mes anterior">
-          ${renderIcon("chevron-left", 16)}
-        </button>
-        <button class="month-pill" id="btn-pick-month" title="Cambiar mes">
-          ${renderIcon("calendar", 14)}
-          <span>${escapeHtml(formatMonthLabel(state.selectedMonth))}</span>
-          ${renderIcon("chevron-down", 13)}
-        </button>
-        <button class="month-nav-btn" id="btn-next-month" aria-label="Mes siguiente">
-          ${renderIcon("chevron-right", 16)}
-        </button>
+      ${
+        state.periodMode === "all"
+          ? `<div class="month-row">
+              <span class="month-pill" style="cursor:default;">
+                ${renderIcon("calendar", 14)}
+                <span>Todo el historial</span>
+              </span>
+            </div>`
+          : `<div class="month-row">
+              <button class="month-nav-btn" id="btn-prev-month" aria-label="${state.periodMode === "year" ? "Año anterior" : "Mes anterior"}">
+                ${renderIcon("chevron-left", 16)}
+              </button>
+              <button class="month-pill" id="btn-pick-month" title="Cambiar fecha">
+                ${renderIcon("calendar", 14)}
+                <span>${escapeHtml(getPeriodLabel())}</span>
+                ${renderIcon("chevron-down", 13)}
+              </button>
+              <button class="month-nav-btn" id="btn-next-month" aria-label="${state.periodMode === "year" ? "Año siguiente" : "Mes siguiente"}">
+                ${renderIcon("chevron-right", 16)}
+              </button>
+            </div>`
+      }
+
+      <div class="period-switch" role="group" aria-label="Plazo de tiempo">
+        <button type="button" class="period-chip ${state.periodMode === "month" ? "active" : ""}" data-period-mode="month">Mes</button>
+        <button type="button" class="period-chip ${state.periodMode === "year" ? "active" : ""}" data-period-mode="year">Año</button>
+        <button type="button" class="period-chip ${state.periodMode === "all" ? "active" : ""}" data-period-mode="all">Total</button>
       </div>
     </header>
 
@@ -722,13 +755,20 @@ function renderAccountsTab() {
 function renderTransactionsTab() {
   const { catMap, subMap, metMap, fueMap, comMap, vehMap } = buildLookupMaps();
 
-  const sourceGastos = state.txAllHistory
-    ? filterByMetodo(state.data.gastos)
-    : filterByMetodo(state.data.gastos).filter((g) => String(g.fecha).startsWith(state.selectedMonth));
+  const txPrefix =
+    state.txAllHistory || state.periodMode === "all"
+      ? ""
+      : state.periodMode === "year"
+      ? state.selectedMonth.slice(0, 4)
+      : state.selectedMonth;
 
-  const sourceIngresos = state.txAllHistory
-    ? filterByMetodo(state.data.ingresos)
-    : filterByMetodo(state.data.ingresos).filter((i) => String(i.fecha).startsWith(state.selectedMonth));
+  const sourceGastos = txPrefix
+    ? filterByMetodo(state.data.gastos).filter((g) => String(g.fecha).startsWith(txPrefix))
+    : filterByMetodo(state.data.gastos);
+
+  const sourceIngresos = txPrefix
+    ? filterByMetodo(state.data.ingresos).filter((i) => String(i.fecha).startsWith(txPrefix))
+    : filterByMetodo(state.data.ingresos);
 
   let combined = [];
 
@@ -847,10 +887,10 @@ function renderTransactionsTab() {
     }
 
     <div class="auth-tabs" style="margin-bottom:10px;">
-      <button type="button" class="auth-tab ${!state.txAllHistory ? "active" : ""}" data-tx-scope="month">
-        ${escapeHtml(formatMonthLabel(state.selectedMonth))}
+      <button type="button" class="auth-tab ${!state.txAllHistory && state.periodMode !== "all" ? "active" : ""}" data-tx-scope="period">
+        ${escapeHtml(state.periodMode === "year" ? `Año ${state.selectedMonth.slice(0, 4)}` : formatMonthLabel(state.selectedMonth))}
       </button>
-      <button type="button" class="auth-tab ${state.txAllHistory ? "active" : ""}" data-tx-scope="all">
+      <button type="button" class="auth-tab ${state.txAllHistory || state.periodMode === "all" ? "active" : ""}" data-tx-scope="all">
         Todo el historial
       </button>
     </div>
@@ -962,7 +1002,7 @@ function renderCatalogsTab() {
 
   return `
     <div class="section-header">
-      <h2 class="section-title">Movimientos fijos del mes</h2>
+      <h2 class="section-title">Movimientos fijos · ${escapeHtml(getPeriodLabel())}</h2>
     </div>
     <div class="kpi-grid">
       <div class="kpi-card">
@@ -1061,7 +1101,7 @@ function renderOverviewTab() {
           `;
         })
         .join("")
-    : `<div class="empty-state">Aún no hay gastos en ${escapeHtml(formatMonthLabel(state.selectedMonth))}.</div>`;
+    : `<div class="empty-state">Aún no hay gastos en ${escapeHtml(getPeriodLabel())}.</div>`;
 
   const historyRows = state.data.resumenMensual.length
     ? state.data.resumenMensual
@@ -1089,7 +1129,7 @@ function renderOverviewTab() {
 
   return `
     <div class="section-header">
-      <h2 class="section-title">Resumen · ${escapeHtml(formatMonthLabel(state.selectedMonth))}</h2>
+      <h2 class="section-title">Resumen · ${escapeHtml(getPeriodLabel())}</h2>
     </div>
 
     <div class="kpi-grid">
@@ -2142,14 +2182,28 @@ function bindGlobalHeaderAndNav() {
   });
 
   document.getElementById("btn-prev-month")?.addEventListener("click", () => {
-    state.selectedMonth = shiftMonth(state.selectedMonth, -1);
+    const step = state.periodMode === "year" ? -12 : -1;
+    state.selectedMonth = shiftMonth(state.selectedMonth, step);
     render();
   });
   document.getElementById("btn-next-month")?.addEventListener("click", () => {
-    state.selectedMonth = shiftMonth(state.selectedMonth, 1);
+    const step = state.periodMode === "year" ? 12 : 1;
+    state.selectedMonth = shiftMonth(state.selectedMonth, step);
     render();
   });
   document.getElementById("btn-pick-month")?.addEventListener("click", openMonthPickerModal);
+
+  document.querySelectorAll("[data-period-mode]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      state.periodMode = btn.dataset.periodMode;
+      if (state.periodMode === "all") {
+        state.txAllHistory = true;
+      } else {
+        state.txAllHistory = false;
+      }
+      render();
+    });
+  });
 
   document.querySelectorAll(".nav-item[data-tab]").forEach((btn) => {
     btn.addEventListener("click", () => {
@@ -2217,6 +2271,9 @@ function bindActiveTabEvents() {
     document.querySelectorAll("[data-tx-scope]").forEach((btn) => {
       btn.addEventListener("click", () => {
         state.txAllHistory = btn.dataset.txScope === "all";
+        if (!state.txAllHistory && state.periodMode === "all") {
+          state.periodMode = "month";
+        }
         render();
       });
     });
