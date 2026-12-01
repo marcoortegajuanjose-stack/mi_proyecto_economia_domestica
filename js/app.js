@@ -1,11 +1,11 @@
-import { renderIcon, CATEGORY_ICON_OPTIONS } from "./icons.js";
+import { renderIcon, CATEGORY_ICON_OPTIONS } from "./icons.js?v=2";
 import {
   dataService,
   getSupabaseConfig,
   saveLocalSupabaseConfig,
   clearLocalSupabaseConfig,
   resetDemoDatabase
-} from "./data-service.js";
+} from "./data-service.js?v=2";
 
 const MONTHS_ES = [
   "Enero", "Febrero", "Marzo", "Abril", "Mayo", "Junio",
@@ -22,6 +22,7 @@ const state = {
   txAllHistory: false,
   authMode: "signin", // signin | signup
   loading: true,
+  lastError: null,
   data: {
     categorias: [],
     subcategorias: [],
@@ -190,11 +191,13 @@ function getCategoryStatsForMonth(gastosMonth, subMap) {
 
 async function refreshData() {
   state.loading = true;
+  state.lastError = null;
   render();
   try {
     state.data = await dataService.fetchAllData();
   } catch (err) {
-    showToast(`Error cargando datos: ${err.message}`, "error");
+    state.lastError = `Error cargando datos: ${err.message}`;
+    showToast(state.lastError, "error");
   } finally {
     state.loading = false;
     render();
@@ -302,6 +305,14 @@ function render() {
         ? `<div class="mode-banner">
             <span><strong>Modo Demo local:</strong> datos guardados en tu navegador.</span>
             <button type="button" class="mode-banner-btn" id="btn-connect-banner">Conectar Supabase</button>
+          </div>`
+        : ""
+    }
+
+    ${
+      state.lastError
+        ? `<div class="mode-banner" style="background:#fee2e2; border-color:#fca5a5; color:#991b1b;">
+            <span><strong>Aviso:</strong> ${escapeHtml(state.lastError)}</span>
           </div>`
         : ""
     }
@@ -523,14 +534,21 @@ function renderCategoriesTab() {
   const allCats = state.data.categorias;
   const firstTen = allCats.slice(0, 10);
   const extraCats = allCats.slice(10);
-  const extraTotal = extraCats.reduce((s, c) => s + (statsMap.get(c.id_categoria)?.total || 0), 0);
+  const extraTotal = extraCats.reduce((s, c) => s + (statsMap.get(Number(c.id_categoria))?.total || 0), 0);
+
+  const otherMonthsHint =
+    totalExpenses === 0 && totalIncomes === 0 && (state.data.gastos.length > 0 || state.data.ingresos.length > 0)
+      ? `<p class="helper-note" style="text-align:center; margin-top:10px;">
+          Tienes ${state.data.gastos.length} gastos y ${state.data.ingresos.length} ingresos registrados en otros meses o cuentas. Revisa la pestaña <strong>Movimientos</strong>.
+        </p>`
+      : "";
 
   // Construimos los primeros 4 arriba, luego el Donut central, luego el resto alrededor
-  const topFour = firstTen.slice(0, 4).map((c) => renderCategoryTile(c, statsMap.get(c.id_categoria))).join("");
-  const aroundAndBottom = firstTen.slice(4).map((c) => renderCategoryTile(c, statsMap.get(c.id_categoria))).join("");
+  const topFour = firstTen.slice(0, 4).map((c) => renderCategoryTile(c, statsMap.get(Number(c.id_categoria)))).join("");
+  const aroundAndBottom = firstTen.slice(4).map((c) => renderCategoryTile(c, statsMap.get(Number(c.id_categoria)))).join("");
 
   const slot11 = extraCats[0]
-    ? renderCategoryTile(extraCats[0], statsMap.get(extraCats[0].id_categoria))
+    ? renderCategoryTile(extraCats[0], statsMap.get(Number(extraCats[0].id_categoria)))
     : `
       <button type="button" class="cat-tile inactive" id="tile-add-income">
         <span class="cat-name">Ingresar</span>
@@ -588,6 +606,7 @@ function renderCategoriesTab() {
         <span>Nuevo ingreso</span>
       </button>
     </div>
+    ${otherMonthsHint}
   `;
 }
 
@@ -1212,6 +1231,8 @@ function openGastoModal({ preselectedCategoryId = null, existing = null } = {}) 
           </label>
         </div>
 
+        <div id="gasto-error" class="helper-note" style="color:#b91c1c; font-weight:600; margin-bottom:8px; display:none;"></div>
+
         <button type="submit" class="btn-primary" id="btn-save-gasto">
           ${existing ? "Actualizar gasto" : "Guardar gasto"}
         </button>
@@ -1276,7 +1297,13 @@ function openGastoModal({ preselectedCategoryId = null, existing = null } = {}) 
         showToast(existing ? "Gasto actualizado" : "Gasto guardado", "success");
         await refreshData();
       } catch (err) {
-        showToast(err.message || "No se pudo guardar el gasto", "error");
+        const msg = err.message || "No se pudo guardar el gasto";
+        const errBox = document.getElementById("gasto-error");
+        if (errBox) {
+          errBox.textContent = `Error: ${msg}`;
+          errBox.style.display = "block";
+        }
+        showToast(msg, "error");
         btn.disabled = false;
       }
     });
@@ -1334,6 +1361,8 @@ function openIngresoModal(existing = null) {
         </label>
       </div>
 
+      <div id="ing-error" class="helper-note" style="color:#b91c1c; font-weight:600; margin-bottom:8px; display:none;"></div>
+
       <button type="submit" class="btn-primary" id="btn-save-ingreso">
         ${existing ? "Actualizar ingreso" : "Guardar ingreso"}
       </button>
@@ -1359,7 +1388,13 @@ function openIngresoModal(existing = null) {
         showToast(existing ? "Ingreso actualizado" : "Ingreso guardado", "success");
         await refreshData();
       } catch (err) {
-        showToast(err.message || "No se pudo guardar el ingreso", "error");
+        const msg = err.message || "No se pudo guardar el ingreso";
+        const errBox = document.getElementById("ing-error");
+        if (errBox) {
+          errBox.textContent = `Error: ${msg}`;
+          errBox.style.display = "block";
+        }
+        showToast(msg, "error");
         btn.disabled = false;
       }
     });
