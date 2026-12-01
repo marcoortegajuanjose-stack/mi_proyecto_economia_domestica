@@ -1,11 +1,11 @@
-import { renderIcon, CATEGORY_ICON_OPTIONS } from "./icons.js?v=7";
+import { renderIcon, CATEGORY_ICON_OPTIONS } from "./icons.js?v=8";
 import {
   dataService,
   getSupabaseConfig,
   saveLocalSupabaseConfig,
   clearLocalSupabaseConfig,
   resetDemoDatabase
-} from "./data-service.js?v=7";
+} from "./data-service.js?v=8";
 
 const MONTHS_ES = [
   "Enero", "Febrero", "Marzo", "Abril", "Mayo", "Junio",
@@ -846,6 +846,15 @@ function renderTransactionsTab() {
         : ""
     }
 
+    <div class="auth-tabs" style="margin-bottom:10px;">
+      <button type="button" class="auth-tab ${!state.txAllHistory ? "active" : ""}" data-tx-scope="month">
+        ${escapeHtml(formatMonthLabel(state.selectedMonth))}
+      </button>
+      <button type="button" class="auth-tab ${state.txAllHistory ? "active" : ""}" data-tx-scope="all">
+        Todo el historial
+      </button>
+    </div>
+
     <div class="filter-row">
       ${[
         ["all", "Todos"],
@@ -858,9 +867,6 @@ function renderTransactionsTab() {
             `<button class="filter-pill ${state.txFilter === k ? "active" : ""}" data-tx-filter="${k}">${lbl}</button>`
         )
         .join("")}
-      <button class="filter-pill ${state.txAllHistory ? "active" : ""}" id="btn-toggle-history">
-        ${state.txAllHistory ? "Todo el historial" : "Solo mes actual"}
-      </button>
     </div>
 
     <div class="search-box">
@@ -2208,9 +2214,11 @@ function bindActiveTabEvents() {
         render();
       });
     });
-    document.getElementById("btn-toggle-history")?.addEventListener("click", () => {
-      state.txAllHistory = !state.txAllHistory;
-      render();
+    document.querySelectorAll("[data-tx-scope]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        state.txAllHistory = btn.dataset.txScope === "all";
+        render();
+      });
     });
     document.getElementById("tx-search-input")?.addEventListener("input", (e) => {
       state.txSearch = e.target.value;
