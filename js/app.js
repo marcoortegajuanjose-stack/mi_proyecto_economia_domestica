@@ -100,7 +100,7 @@ function showToast(message, type = "info") {
   root.appendChild(el);
   setTimeout(() => {
     el.remove();
-  }, 3400);
+  }, type === "error" ? 8000 : 3400);
 }
 
 function closeModal() {
@@ -134,12 +134,12 @@ function openModal(title, bodyHtml, onMount) {
  * ============================================================================ */
 
 function buildLookupMaps() {
-  const catMap = new Map(state.data.categorias.map((c) => [c.id_categoria, c]));
-  const subMap = new Map(state.data.subcategorias.map((s) => [s.id_subcategoria, s]));
-  const metMap = new Map(state.data.metodos_pago.map((m) => [m.id_metodo, m]));
-  const fueMap = new Map(state.data.fuentes_ingreso.map((f) => [f.id_fuente, f]));
-  const comMap = new Map(state.data.comercios.map((c) => [c.id_comercio, c]));
-  const vehMap = new Map(state.data.vehiculos.map((v) => [v.id_vehiculo, v]));
+  const catMap = new Map(state.data.categorias.map((c) => [Number(c.id_categoria), c]));
+  const subMap = new Map(state.data.subcategorias.map((s) => [Number(s.id_subcategoria), s]));
+  const metMap = new Map(state.data.metodos_pago.map((m) => [Number(m.id_metodo), m]));
+  const fueMap = new Map(state.data.fuentes_ingreso.map((f) => [Number(f.id_fuente), f]));
+  const comMap = new Map(state.data.comercios.map((c) => [Number(c.id_comercio), c]));
+  const vehMap = new Map(state.data.vehiculos.map((v) => [Number(v.id_vehiculo), v]));
   return { catMap, subMap, metMap, fueMap, comMap, vehMap };
 }
 
@@ -168,17 +168,18 @@ function getTotalAccountBalance() {
 function getCategoryStatsForMonth(gastosMonth, subMap) {
   const stats = new Map();
   for (const c of state.data.categorias) {
-    stats.set(c.id_categoria, { total: 0, count: 0, fixedTotal: 0 });
+    stats.set(Number(c.id_categoria), { total: 0, count: 0, fixedTotal: 0 });
   }
   for (const g of gastosMonth) {
-    const sub = subMap.get(g.id_subcategoria);
+    const sub = subMap.get(Number(g.id_subcategoria));
     if (!sub) continue;
-    const entry = stats.get(sub.id_categoria) || { total: 0, count: 0, fixedTotal: 0 };
+    const catId = Number(sub.id_categoria);
+    const entry = stats.get(catId) || { total: 0, count: 0, fixedTotal: 0 };
     const imp = Number(g.importe) || 0;
     entry.total += imp;
     entry.count += 1;
     if (g.es_gasto_fijo) entry.fixedTotal += imp;
-    stats.set(sub.id_categoria, entry);
+    stats.set(catId, entry);
   }
   return stats;
 }

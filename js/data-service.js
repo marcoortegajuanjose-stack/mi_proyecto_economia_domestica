@@ -398,11 +398,18 @@ class DataService {
       this.supabase.from("resumen_ahorro_mensual").select("*").order("mes", { ascending: false })
     ]);
 
-    const errors = [catRes, subRes, metRes, fueRes, comRes, vehRes, gasRes, ingRes, resRes]
+    const errors = [catRes, subRes, metRes, fueRes, comRes, vehRes, gasRes, ingRes]
       .map((r) => r.error)
       .filter(Boolean);
     if (errors.length > 0) {
+      console.error("Supabase fetchAllData error:", errors);
       throw new Error(errors[0].message);
+    }
+
+    const gastos = gasRes.data || [];
+    const ingresos = ingRes.data || [];
+    if (resRes.error) {
+      console.warn("Vista resumen_ahorro_mensual fallback local:", resRes.error.message);
     }
 
     return {
@@ -412,9 +419,11 @@ class DataService {
       fuentes_ingreso: fueRes.data || [],
       comercios: comRes.data || [],
       vehiculos: vehRes.data || [],
-      gastos: gasRes.data || [],
-      ingresos: ingRes.data || [],
-      resumenMensual: resRes.data || []
+      gastos,
+      ingresos,
+      resumenMensual: resRes.error
+        ? computeMonthlySummaryFromLists(gastos, ingresos)
+        : (resRes.data || [])
     };
   }
 
@@ -441,12 +450,19 @@ class DataService {
       const { error } = await this.supabase
         .from(table)
         .update(payload)
-        .eq(idKey, existingId);
-      if (error) throw error;
+        .eq(idKey, existingId)
+        .select();
+      if (error) {
+        console.error(`Supabase update error (${table}):`, error);
+        throw error;
+      }
     } else {
       const row = { ...payload, user_id: this.user.id };
-      const { error } = await this.supabase.from(table).insert(row);
-      if (error) throw error;
+      const { error } = await this.supabase.from(table).insert(row).select();
+      if (error) {
+        console.error(`Supabase insert error (${table}):`, error);
+        throw error;
+      }
     }
   }
 
