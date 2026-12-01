@@ -1,11 +1,11 @@
-import { renderIcon, CATEGORY_ICON_OPTIONS } from "./icons.js?v=11";
+import { renderIcon, CATEGORY_ICON_OPTIONS } from "./icons.js?v=12";
 import {
   dataService,
   getSupabaseConfig,
   saveLocalSupabaseConfig,
   clearLocalSupabaseConfig,
   resetDemoDatabase
-} from "./data-service.js?v=11";
+} from "./data-service.js?v=12";
 
 const MONTHS_ES = [
   "Enero", "Febrero", "Marzo", "Abril", "Mayo", "Junio",
@@ -57,9 +57,17 @@ function escapeHtml(value) {
     .replaceAll("'", "&#39;");
 }
 
+const LS_CURRENCY = "eco_domestica_currency_v1";
+
+function getPreferredCurrency() {
+  const saved = localStorage.getItem(LS_CURRENCY);
+  if (saved) return saved;
+  return window.APP_CONFIG?.CURRENCY_SYMBOL || "€";
+}
+
 function formatMoney(amount, decimals = 2) {
   const cfg = window.APP_CONFIG || {};
-  const symbol = cfg.CURRENCY_SYMBOL || "€";
+  const symbol = getPreferredCurrency();
   const locale = cfg.LOCALE || "es-ES";
   const num = Number(amount) || 0;
   const formatted = new Intl.NumberFormat(locale, {
@@ -319,7 +327,7 @@ function render() {
           </div>
         </div>
 
-        <button class="header-icon-btn" id="btn-supabase-settings" title="Conexión Supabase">
+        <button class="header-icon-btn" id="btn-user-settings" title="Ajustes y utilidades">
           ${renderIcon("sliders", 19)}
         </button>
       </div>
@@ -418,6 +426,7 @@ function renderActiveTab() {
 function renderAuthScreen() {
         const isSignUp = state.authMode === "signup";
         const isForgot = state.authMode === "forgot";
+        const hasStaticConfig = getSupabaseConfig()?.source === "config.js";
         return `
     <header class="top-header" style="padding: 28px 20px 26px; text-align: center;">
       <div style="display:inline-flex; padding:12px; border-radius:50%; background:rgba(255,255,255,0.16); margin-bottom:10px;">
@@ -479,16 +488,20 @@ function renderAuthScreen() {
           `
           }
 
-      <div class="divider"></div>
-      <button type="button" class="btn-secondary" id="btn-auth-config">
-        Configurar conexión Supabase / Usar Modo Demo
-      </button>
-      <p class="helper-note">
-        Conectado a Supabase con seguridad multi-usuario (RLS). Si activaste confirmación por correo en Supabase, revisa tu bandeja al registrarte.
+      ${
+        !hasStaticConfig
+          ? `<div class="divider"></div>
+             <button type="button" class="btn-secondary" id="btn-auth-config">
+               Configurar conexión Supabase / Usar Modo Demo
+             </button>`
+          : ""
+      }
+      <p class="helper-note" style="margin-top:14px;">
+        Tus datos son privados por cuenta: solo tú puedes ver tus gastos e ingresos.
       </p>
     </main>
   `;
-      }
+}
 
 function renderRecoveryScreen() {
         return `
@@ -2294,9 +2307,160 @@ function openSupabaseConfigModal() {
  * ENLACE DE EVENTOS DE CABECERA, NAVEGACIÓN Y PESTAÑAS
  * ============================================================================ */
 
+function csvEscape(val) {
+  const s = String(val ?? "");
+  return /[",\n\r]/.test(s) ? `"${s.replaceAll('"', '""')}"` : s;
+}
+
+function exportTransactionsCsv(onlyCurrentPeriod = true) {
+  const { catMap, subMap, metMap, fueMap, comMap, vehMap } = buildLookupMaps();
+  const { gastos: periodGastos, ingresos: periodIngresos } = getMonthRecords();
+  const gastos = onlyCurrentPeriod ? periodGastos : filterByMetodo(state.data.gastos);
+  const ingresos = onlyCurrentPeriod ? periodIngresos : filterByMetodo(state.data.ingresos);
+
+  const rows = [
+    ["Tipo", "Fecha", "Categoria / Fuente", "Subcategoria", "Metodo de pago", "Lugar", "Vehiculo", "Fijo", "Importe", "Descripcion"]
+  ];
+
+  for (const g of gastos) {
+    const sub = subMap.get(Number(g.id_subcategoria));
+    const cat = sub ? catMap.get(Number(sub.id_categoria)) : null;
+    rows.push([
+      "Gasto",
+      g.fecha,
+      cat?.nombre || "",
+      sub?.nombre || "",
+      metMap.get(Number(g.id_metodo))?.nombre || "",
+      g.id_comercio ? comMap.get(Number(g.id_comercio))?.nombre || "" : "",
+      g.id_vehiculo ? vehMap.get(Number(g.id_vehiculo))?.alias || "" : "",
+      g.es_gasto_fijo ? "Sí" : "No",
+      -Number(g.importe || 0),
+      g.descripcion || ""
+    ]);
+  }
+
+  for (const i of ingresos) {
+    rows.push([
+      "Ingreso",
+      i.fecha,
+      fueMap.get(Number(i.id_fuente))?.nombre || "",
+      "",
+      metMap.get(Number(i.id_metodo))?.nombre || "",
+      "",
+      "",
+      i.es_ingreso_fijo ? "Sí" : "No",
+      Number(i.importe || 0),
+      i.descripcion || ""
+    ]);
+  }
+
+  if (rows.length === 1) {
+    showToast("No hay movimientos para exportar en este rango", "error");
+    return;
+  }
+
+  const csvContent = "\uFEFF" + rows.map((r) => r.map(csvEscape).join(",")).join("\r\n");
+  const blob = new Blob([csvContent], { type: "text/csv;charset=utf-8;" });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = onlyCurrentPeriod
+    ? `economia_${getPeriodPrefix() || "total"}.csv`
+    : "economia_todo_el_historial.csv";
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  URL.revokeObjectURL(url);
+  showToast("Archivo CSV descargado", "success");
+}
+
+function openUserSettingsModal() {
+  const currentCurrency = getPreferredCurrency();
+  const hasStaticConfig = getSupabaseConfig()?.source === "config.js";
+  const currencies = [
+    ["€", "Euro (€)"],
+    ["$", "Dólar / Peso ($)"],
+    ["£", "Libra (£)"],
+    ["CHF", "Franco suizo (CHF)"]
+  ];
+
+  openModal(
+    "Ajustes y utilidades",
+    `
+      <div class="form-group">
+        <label class="form-label" for="pref-currency">Moneda mostrada</label>
+        <select id="pref-currency" class="form-select">
+          ${currencies
+            .map(
+              ([sym, label]) =>
+                `<option value="${escapeHtml(sym)}" ${currentCurrency === sym ? "selected" : ""}>${escapeHtml(label)}</option>`
+            )
+            .join("")}
+        </select>
+        <p class="helper-note">Solo cambia el símbolo visual en este dispositivo.</p>
+      </div>
+
+      <div class="divider"></div>
+      <div class="form-group">
+        <div class="form-label">Exportar datos (Excel / Google Sheets)</div>
+        <button type="button" class="btn-primary" id="btn-export-period" style="margin-bottom:8px;">
+          Descargar CSV · ${escapeHtml(getPeriodLabel())}
+        </button>
+        <button type="button" class="btn-secondary" id="btn-export-all">
+          Descargar CSV · Todo el historial
+        </button>
+      </div>
+
+      <div class="divider"></div>
+      <div class="form-group" style="margin-bottom:0;">
+        <div class="form-label">Accesos rápidos</div>
+        <button type="button" class="btn-secondary" id="btn-go-catalogs" style="margin-bottom:8px;">
+          Gestionar categorías y gastos fijos
+        </button>
+        <button type="button" class="btn-secondary" id="btn-go-accounts" style="margin-bottom:8px;">
+          Gestionar cuentas, lugares y vehículos
+        </button>
+        ${
+          !hasStaticConfig
+            ? `<button type="button" class="btn-secondary" id="btn-open-sb-dev">
+                Configuración técnica (Supabase / Demo)
+              </button>`
+            : ""
+        }
+      </div>
+    `,
+    () => {
+      document.getElementById("pref-currency")?.addEventListener("change", (e) => {
+        localStorage.setItem(LS_CURRENCY, e.target.value);
+        showToast(`Moneda cambiada a ${e.target.value}`, "success");
+        render();
+      });
+
+      document.getElementById("btn-export-period")?.addEventListener("click", () => {
+        exportTransactionsCsv(true);
+      });
+      document.getElementById("btn-export-all")?.addEventListener("click", () => {
+        exportTransactionsCsv(false);
+      });
+
+      document.getElementById("btn-go-catalogs")?.addEventListener("click", () => {
+        state.tab = "catalogs";
+        closeModal();
+        render();
+      });
+      document.getElementById("btn-go-accounts")?.addEventListener("click", () => {
+        state.tab = "accounts";
+        closeModal();
+        render();
+      });
+      document.getElementById("btn-open-sb-dev")?.addEventListener("click", openSupabaseConfigModal);
+    }
+  );
+}
+
 function bindGlobalHeaderAndNav() {
         document.getElementById("btn-profile")?.addEventListener("click", openProfileModal);
-        document.getElementById("btn-supabase-settings")?.addEventListener("click", openSupabaseConfigModal);
+        document.getElementById("btn-user-settings")?.addEventListener("click", openUserSettingsModal);
         document.getElementById("btn-connect-banner")?.addEventListener("click", openSupabaseConfigModal);
 
         document.getElementById("account-filter-select")?.addEventListener("change", (e) => {
