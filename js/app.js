@@ -1,11 +1,11 @@
-import { renderIcon, CATEGORY_ICON_OPTIONS } from "./icons.js?v=12";
+import { renderIcon, CATEGORY_ICON_OPTIONS } from "./icons.js?v=13";
 import {
   dataService,
   getSupabaseConfig,
   saveLocalSupabaseConfig,
   clearLocalSupabaseConfig,
   resetDemoDatabase
-} from "./data-service.js?v=12";
+} from "./data-service.js?v=13";
 
 const MONTHS_ES = [
   "Enero", "Febrero", "Marzo", "Abril", "Mayo", "Junio",
@@ -2379,7 +2379,8 @@ function openUserSettingsModal() {
   const hasStaticConfig = getSupabaseConfig()?.source === "config.js";
   const currencies = [
     ["€", "Euro (€)"],
-    ["$", "Dólar / Peso ($)"],
+    ["USD$", "Dólar (USD$)"],
+    ["$", "Peso ($)"],
     ["£", "Libra (£)"],
     ["CHF", "Franco suizo (CHF)"]
   ];
