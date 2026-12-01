@@ -1,0 +1,7 @@
+# Archivos locales y dependencias opcionales
+.env
+.env.local
+.DS_Store
+Thumbs.db
+node_modules/
+dist/

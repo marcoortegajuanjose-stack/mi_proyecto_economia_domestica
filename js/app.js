@@ -1,0 +1,1828 @@
+import { renderIcon, CATEGORY_ICON_OPTIONS } from "./icons.js";
+import {
+  dataService,
+  getSupabaseConfig,
+  saveLocalSupabaseConfig,
+  clearLocalSupabaseConfig,
+  resetDemoDatabase
+} from "./data-service.js";
+
+const MONTHS_ES = [
+  "Enero", "Febrero", "Marzo", "Abril", "Mayo", "Junio",
+  "Julio", "Agosto", "Septiembre", "Octubre", "Noviembre", "Diciembre"
+];
+
+const state = {
+  tab: "categories", // accounts | categories | transactions | catalogs | overview
+  selectedMonth: currentYearMonth(),
+  selectedMetodoId: "all", // "all" or numeric id_metodo
+  txFilter: "all", // all | gastos | ingresos | fijos
+  txCategoryFilter: null,
+  txSearch: "",
+  txAllHistory: false,
+  authMode: "signin", // signin | signup
+  loading: true,
+  data: {
+    categorias: [],
+    subcategorias: [],
+    metodos_pago: [],
+    fuentes_ingreso: [],
+    comercios: [],
+    vehiculos: [],
+    gastos: [],
+    ingresos: [],
+    resumenMensual: []
+  }
+};
+
+function currentYearMonth() {
+  const d = new Date();
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`;
+}
+
+function todayISO() {
+  const d = new Date();
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+}
+
+function escapeHtml(value) {
+  return String(value ?? "")
+    .replaceAll("&", "&amp;")
+    .replaceAll("<", "&lt;")
+    .replaceAll(">", "&gt;")
+    .replaceAll('"', "&quot;")
+    .replaceAll("'", "&#39;");
+}
+
+function formatMoney(amount, decimals = 2) {
+  const cfg = window.APP_CONFIG || {};
+  const symbol = cfg.CURRENCY_SYMBOL || "€";
+  const locale = cfg.LOCALE || "es-ES";
+  const num = Number(amount) || 0;
+  const formatted = new Intl.NumberFormat(locale, {
+    minimumFractionDigits: decimals,
+    maximumFractionDigits: decimals
+  }).format(num);
+  return `${formatted} ${symbol}`;
+}
+
+function formatMoneyCompact(amount) {
+  const num = Number(amount) || 0;
+  const isWhole = Math.abs(num - Math.round(num)) < 0.005;
+  return formatMoney(num, isWhole ? 0 : 2);
+}
+
+function formatMonthLabel(ym) {
+  const [y, m] = ym.split("-").map(Number);
+  return `${MONTHS_ES[(m || 1) - 1]} ${y}`;
+}
+
+function shiftMonth(ym, delta) {
+  const [y, m] = ym.split("-").map(Number);
+  const d = new Date(y, m - 1 + delta, 1);
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`;
+}
+
+function hexToRgba(hex, alpha) {
+  const clean = String(hex || "#9327b4").replace("#", "");
+  if (clean.length !== 6) return `rgba(147, 39, 180, ${alpha})`;
+  const r = parseInt(clean.slice(0, 2), 16);
+  const g = parseInt(clean.slice(2, 4), 16);
+  const b = parseInt(clean.slice(4, 6), 16);
+  return `rgba(${r}, ${g}, ${b}, ${alpha})`;
+}
+
+function showToast(message, type = "info") {
+  const root = document.getElementById("toast-root");
+  const el = document.createElement("div");
+  el.className = `toast ${type}`;
+  el.innerHTML = `<span>${escapeHtml(message)}</span>`;
+  root.appendChild(el);
+  setTimeout(() => {
+    el.remove();
+  }, 3400);
+}
+
+function closeModal() {
+  document.getElementById("modal-root").innerHTML = "";
+}
+
+function openModal(title, bodyHtml, onMount) {
+  const root = document.getElementById("modal-root");
+  root.innerHTML = `
+    <div class="modal-backdrop" id="modal-backdrop">
+      <div class="modal-card" role="dialog" aria-modal="true">
+        <div class="modal-header">
+          <h3 class="modal-title">${title}</h3>
+          <button type="button" class="icon-mini-btn" id="modal-close-btn" aria-label="Cerrar">
+            ${renderIcon("x", 18)}
+          </button>
+        </div>
+        ${bodyHtml}
+      </div>
+    </div>
+  `;
+  document.getElementById("modal-close-btn").addEventListener("click", closeModal);
+  document.getElementById("modal-backdrop").addEventListener("click", (e) => {
+    if (e.target.id === "modal-backdrop") closeModal();
+  });
+  if (onMount) onMount();
+}
+
+/* ============================================================================
+ * SELECTORES Y CÁLCULOS SOBRE LOS DATOS
+ * ============================================================================ */
+
+function buildLookupMaps() {
+  const catMap = new Map(state.data.categorias.map((c) => [c.id_categoria, c]));
+  const subMap = new Map(state.data.subcategorias.map((s) => [s.id_subcategoria, s]));
+  const metMap = new Map(state.data.metodos_pago.map((m) => [m.id_metodo, m]));
+  const fueMap = new Map(state.data.fuentes_ingreso.map((f) => [f.id_fuente, f]));
+  const comMap = new Map(state.data.comercios.map((c) => [c.id_comercio, c]));
+  const vehMap = new Map(state.data.vehiculos.map((v) => [v.id_vehiculo, v]));
+  return { catMap, subMap, metMap, fueMap, comMap, vehMap };
+}
+
+function filterByMetodo(items) {
+  if (state.selectedMetodoId === "all") return items;
+  const id = Number(state.selectedMetodoId);
+  return items.filter((item) => Number(item.id_metodo) === id);
+}
+
+function getMonthRecords() {
+  const gastos = filterByMetodo(state.data.gastos).filter((g) =>
+    String(g.fecha).startsWith(state.selectedMonth)
+  );
+  const ingresos = filterByMetodo(state.data.ingresos).filter((i) =>
+    String(i.fecha).startsWith(state.selectedMonth)
+  );
+  return { gastos, ingresos };
+}
+
+function getTotalAccountBalance() {
+  const ingresos = filterByMetodo(state.data.ingresos).reduce((s, r) => s + Number(r.importe || 0), 0);
+  const gastos = filterByMetodo(state.data.gastos).reduce((s, r) => s + Number(r.importe || 0), 0);
+  return ingresos - gastos;
+}
+
+function getCategoryStatsForMonth(gastosMonth, subMap) {
+  const stats = new Map();
+  for (const c of state.data.categorias) {
+    stats.set(c.id_categoria, { total: 0, count: 0, fixedTotal: 0 });
+  }
+  for (const g of gastosMonth) {
+    const sub = subMap.get(g.id_subcategoria);
+    if (!sub) continue;
+    const entry = stats.get(sub.id_categoria) || { total: 0, count: 0, fixedTotal: 0 };
+    const imp = Number(g.importe) || 0;
+    entry.total += imp;
+    entry.count += 1;
+    if (g.es_gasto_fijo) entry.fixedTotal += imp;
+    stats.set(sub.id_categoria, entry);
+  }
+  return stats;
+}
+
+/* ============================================================================
+ * CARGA DE DATOS Y ARRANQUE
+ * ============================================================================ */
+
+async function refreshData() {
+  state.loading = true;
+  render();
+  try {
+    state.data = await dataService.fetchAllData();
+  } catch (err) {
+    showToast(`Error cargando datos: ${err.message}`, "error");
+  } finally {
+    state.loading = false;
+    render();
+  }
+}
+
+async function boot() {
+  try {
+    await dataService.init();
+    dataService.onAuthChange(async (user) => {
+      if (user) {
+        await refreshData();
+      } else {
+        state.loading = false;
+        render();
+      }
+    });
+    if (dataService.mode === "demo" || dataService.user) {
+      await refreshData();
+    } else {
+      state.loading = false;
+      render();
+    }
+  } catch (err) {
+    state.loading = false;
+    showToast(`Error iniciando aplicación: ${err.message}`, "error");
+    render();
+  }
+}
+
+/* ============================================================================
+ * RENDER PRINCIPAL
+ * ============================================================================ */
+
+function render() {
+  const app = document.getElementById("app");
+  if (state.loading) {
+    app.innerHTML = `
+      <div class="boot-loader">
+        <div class="spinner"></div>
+        <p>Sincronizando datos...</p>
+      </div>
+    `;
+    return;
+  }
+
+  // Si Supabase está configurado pero el usuario no inició sesión, mostrar Auth
+  if (dataService.mode === "supabase" && !dataService.user) {
+    app.innerHTML = renderAuthScreen();
+    bindAuthScreen();
+    return;
+  }
+
+  const balance = getTotalAccountBalance();
+  const isDemo = dataService.mode === "demo";
+
+  app.innerHTML = `
+    <header class="top-header">
+      <div class="header-bar">
+        <button class="header-icon-btn" id="btn-profile" title="Cuenta y sesión">
+          ${renderIcon("user", 19)}
+          <span class="status-dot ${isDemo ? "demo" : "online"}"></span>
+        </button>
+
+        <div class="account-summary">
+          <div class="account-select-wrap">
+            <select id="account-filter-select" class="account-select" aria-label="Filtrar por método de pago">
+              <option value="all" ${state.selectedMetodoId === "all" ? "selected" : ""}>Todas las cuentas</option>
+              ${state.data.metodos_pago
+                .map(
+                  (m) =>
+                    `<option value="${m.id_metodo}" ${
+                      String(state.selectedMetodoId) === String(m.id_metodo) ? "selected" : ""
+                    }>${escapeHtml(m.nombre)}</option>`
+                )
+                .join("")}
+            </select>
+            ${renderIcon("chevron-down", 14)}
+          </div>
+          <div class="balance-amount">${formatMoney(balance)}</div>
+        </div>
+
+        <button class="header-icon-btn" id="btn-supabase-settings" title="Conexión Supabase">
+          ${renderIcon("sliders", 19)}
+        </button>
+      </div>
+
+      <div class="month-row">
+        <button class="month-nav-btn" id="btn-prev-month" aria-label="Mes anterior">
+          ${renderIcon("chevron-left", 16)}
+        </button>
+        <button class="month-pill" id="btn-pick-month" title="Cambiar mes">
+          ${renderIcon("calendar", 14)}
+          <span>${escapeHtml(formatMonthLabel(state.selectedMonth))}</span>
+          ${renderIcon("chevron-down", 13)}
+        </button>
+        <button class="month-nav-btn" id="btn-next-month" aria-label="Mes siguiente">
+          ${renderIcon("chevron-right", 16)}
+        </button>
+      </div>
+    </header>
+
+    ${
+      isDemo
+        ? `<div class="mode-banner">
+            <span><strong>Modo Demo local:</strong> datos guardados en tu navegador.</span>
+            <button type="button" class="mode-banner-btn" id="btn-connect-banner">Conectar Supabase</button>
+          </div>`
+        : ""
+    }
+
+    <main class="main-content" id="main-content">
+      ${renderActiveTab()}
+    </main>
+
+    <nav class="bottom-nav" aria-label="Navegación principal">
+      ${renderNavItem("accounts", "wallet", "Cuentas")}
+      ${renderNavItem("categories", "pie-chart", "Categorías")}
+      ${renderNavItem("transactions", "receipt", "Movimientos")}
+      ${renderNavItem("catalogs", "gauge", "Fijos")}
+      ${renderNavItem("overview", "trending-up", "Resumen")}
+    </nav>
+  `;
+
+  bindGlobalHeaderAndNav();
+  bindActiveTabEvents();
+}
+
+function renderNavItem(id, icon, label) {
+  return `
+    <button class="nav-item ${state.tab === id ? "active" : ""}" data-tab="${id}">
+      ${renderIcon(icon, 20)}
+      <span>${label}</span>
+    </button>
+  `;
+}
+
+function renderActiveTab() {
+  switch (state.tab) {
+    case "accounts":
+      return renderAccountsTab();
+    case "categories":
+      return renderCategoriesTab();
+    case "transactions":
+      return renderTransactionsTab();
+    case "catalogs":
+      return renderCatalogsTab();
+    case "overview":
+      return renderOverviewTab();
+    default:
+      return renderCategoriesTab();
+  }
+}
+
+/* ============================================================================
+ * PANTALLA DE LOGIN / REGISTRO (SUPABASE AUTH)
+ * ============================================================================ */
+
+function renderAuthScreen() {
+  const isSignUp = state.authMode === "signup";
+  return `
+    <header class="top-header" style="padding: 28px 20px 26px; text-align: center;">
+      <div style="display:inline-flex; padding:12px; border-radius:50%; background:rgba(255,255,255,0.16); margin-bottom:10px;">
+        ${renderIcon("pie-chart", 28)}
+      </div>
+      <h1 style="margin:0; font-size:1.35rem; font-weight:800;">Economía Doméstica</h1>
+      <p style="margin:6px 0 0; font-size:0.84rem; opacity:0.9;">
+        Cada usuario gestiona sus propios gastos e ingresos de forma privada.
+      </p>
+    </header>
+
+    <main class="main-content" style="padding: 22px 18px;">
+      <div class="auth-tabs">
+        <button type="button" class="auth-tab ${!isSignUp ? "active" : ""}" id="tab-signin">Iniciar sesión</button>
+        <button type="button" class="auth-tab ${isSignUp ? "active" : ""}" id="tab-signup">Crear cuenta</button>
+      </div>
+
+      <form id="auth-form">
+        <div class="form-group">
+          <label class="form-label" for="auth-email">Correo electrónico</label>
+          <input id="auth-email" type="email" class="form-input" placeholder="tu@correo.com" required />
+        </div>
+        <div class="form-group">
+          <label class="form-label" for="auth-password">Contraseña</label>
+          <input id="auth-password" type="password" class="form-input" placeholder="Mínimo 6 caracteres" minlength="6" required />
+        </div>
+        <button type="submit" class="btn-primary" id="auth-submit-btn">
+          ${isSignUp ? "Registrarse" : "Entrar a mi cuenta"}
+        </button>
+      </form>
+
+      <div class="divider"></div>
+      <button type="button" class="btn-secondary" id="btn-auth-config">
+        Configurar conexión Supabase / Usar Modo Demo
+      </button>
+      <p class="helper-note">
+        Conectado a Supabase con seguridad multi-usuario (RLS). Si activaste confirmación por correo en Supabase, revisa tu bandeja al registrarte.
+      </p>
+    </main>
+  `;
+}
+
+function bindAuthScreen() {
+  document.getElementById("tab-signin")?.addEventListener("click", () => {
+    state.authMode = "signin";
+    render();
+  });
+  document.getElementById("tab-signup")?.addEventListener("click", () => {
+    state.authMode = "signup";
+    render();
+  });
+  document.getElementById("btn-auth-config")?.addEventListener("click", openSupabaseConfigModal);
+
+  document.getElementById("auth-form")?.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const email = document.getElementById("auth-email").value.trim();
+    const password = document.getElementById("auth-password").value;
+    const btn = document.getElementById("auth-submit-btn");
+    btn.disabled = true;
+    try {
+      if (state.authMode === "signup") {
+        const res = await dataService.signUp(email, password);
+        if (res.session) {
+          showToast("¡Cuenta creada! Bienvenido.", "success");
+          await refreshData();
+        } else {
+          showToast("Cuenta creada. Revisa tu email para confirmar e iniciar sesión.", "success");
+          state.authMode = "signin";
+          render();
+        }
+      } else {
+        await dataService.signIn(email, password);
+        showToast("Sesión iniciada correctamente", "success");
+        await refreshData();
+      }
+    } catch (err) {
+      showToast(err.message || "Error de autenticación", "error");
+    } finally {
+      btn.disabled = false;
+    }
+  });
+}
+
+/* ============================================================================
+ * TAB 2 (PRINCIPAL): CATEGORÍAS + GRÁFICO ANILLO (DISEÑO DE LA IMAGEN)
+ * ============================================================================ */
+
+function renderDonutSvg(categories, statsMap, totalExpenses) {
+  const radius = 66;
+  const strokeWidth = 14;
+  const circumference = 2 * Math.PI * radius;
+
+  if (totalExpenses <= 0) {
+    return `
+      <svg class="donut-svg" viewBox="0 0 160 160" aria-hidden="true">
+        <circle cx="80" cy="80" r="${radius}" fill="none" stroke="#eceff5" stroke-width="${strokeWidth}" />
+      </svg>
+    `;
+  }
+
+  let offset = 0;
+  const segments = categories
+    .map((cat) => {
+      const total = statsMap.get(cat.id_categoria)?.total || 0;
+      if (total <= 0) return "";
+      const ratio = total / totalExpenses;
+      const rawLength = ratio * circumference;
+      const gap = categories.filter((c) => (statsMap.get(c.id_categoria)?.total || 0) > 0).length > 1 ? 2.5 : 0;
+      const segLength = Math.max(2, rawLength - gap);
+      const circle = `
+        <circle
+          cx="80"
+          cy="80"
+          r="${radius}"
+          fill="none"
+          stroke="${escapeHtml(cat.color_hex)}"
+          stroke-width="${strokeWidth}"
+          stroke-dasharray="${segLength} ${circumference}"
+          stroke-dashoffset="${-offset}"
+          stroke-linecap="butt"
+        />
+      `;
+      offset += rawLength;
+      return circle;
+    })
+    .join("");
+
+  return `
+    <svg class="donut-svg" viewBox="0 0 160 160" aria-label="Distribución de gastos por categoría">
+      <circle cx="80" cy="80" r="${radius}" fill="none" stroke="#f3f4f8" stroke-width="${strokeWidth}" />
+      ${segments}
+    </svg>
+  `;
+}
+
+function renderCategoryTile(cat, stats) {
+  const spent = stats?.total || 0;
+  const count = stats?.count || 0;
+  const isActive = spent > 0;
+  const bgStyle = isActive
+    ? `background: ${escapeHtml(cat.color_hex)};`
+    : `background: ${hexToRgba(cat.color_hex, 0.12)}; color: ${escapeHtml(cat.color_hex)}; border-color: ${hexToRgba(cat.color_hex, 0.22)};`;
+
+  return `
+    <button type="button" class="cat-tile ${isActive ? "active" : "inactive"}" data-cat-id="${cat.id_categoria}">
+      <span class="cat-name" title="${escapeHtml(cat.nombre)}">${escapeHtml(cat.nombre)}</span>
+      <span class="cat-sub-metric">${count > 0 ? `${count} mov.` : "0 mov."}</span>
+      <span class="cat-circle ${isActive ? "active" : "inactive"}" style="${bgStyle}">
+        ${renderIcon(cat.icono, 22)}
+      </span>
+      <span class="cat-amount" style="${isActive ? `color:${escapeHtml(cat.color_hex)}` : ""}">
+        ${formatMoneyCompact(spent)}
+      </span>
+    </button>
+  `;
+}
+
+function renderCategoriesTab() {
+  const { subMap } = buildLookupMaps();
+  const { gastos, ingresos } = getMonthRecords();
+  const statsMap = getCategoryStatsForMonth(gastos, subMap);
+
+  const totalExpenses = gastos.reduce((s, g) => s + Number(g.importe || 0), 0);
+  const totalIncomes = ingresos.reduce((s, i) => s + Number(i.importe || 0), 0);
+
+  const allCats = state.data.categorias;
+  const firstTen = allCats.slice(0, 10);
+  const extraCats = allCats.slice(10);
+  const extraTotal = extraCats.reduce((s, c) => s + (statsMap.get(c.id_categoria)?.total || 0), 0);
+
+  // Construimos los primeros 4 arriba, luego el Donut central, luego el resto alrededor
+  const topFour = firstTen.slice(0, 4).map((c) => renderCategoryTile(c, statsMap.get(c.id_categoria))).join("");
+  const aroundAndBottom = firstTen.slice(4).map((c) => renderCategoryTile(c, statsMap.get(c.id_categoria))).join("");
+
+  const slot11 = extraCats[0]
+    ? renderCategoryTile(extraCats[0], statsMap.get(extraCats[0].id_categoria))
+    : `
+      <button type="button" class="cat-tile inactive" id="tile-add-income">
+        <span class="cat-name">Ingresar</span>
+        <span class="cat-sub-metric">${ingresos.length} mov.</span>
+        <span class="cat-circle inactive" style="background: rgba(39,168,154,0.12); color: #27a89a;">
+          ${renderIcon("plus", 22)}
+        </span>
+        <span class="cat-amount" style="color:#27a89a;">+${formatMoneyCompact(totalIncomes)}</span>
+      </button>
+    `;
+
+  const slot12More = `
+    <button type="button" class="cat-tile inactive" id="tile-more-categories">
+      <span class="cat-name">${extraCats.length > 1 ? `Más (${extraCats.length - 1})` : "Más..."}</span>
+      <span class="cat-sub-metric">Categorías</span>
+      <span class="cat-circle more-btn">
+        ${renderIcon("chevron-down", 22)}
+      </span>
+      <span class="cat-amount">${formatMoneyCompact(extraTotal)}</span>
+    </button>
+  `;
+
+  return `
+    <section class="categories-stage">
+      ${topFour}
+
+      <div class="donut-slot">
+        <div class="donut-wrapper">
+          ${renderDonutSvg(allCats, statsMap, totalExpenses)}
+          <div class="donut-center">
+            <span class="donut-label">Gastos</span>
+            <button type="button" class="donut-expenses" id="donut-add-expense" title="Añadir gasto">
+              ${formatMoneyCompact(totalExpenses)}
+            </button>
+            <button type="button" class="donut-income" id="donut-add-income" title="Añadir ingreso">
+              ${formatMoneyCompact(totalIncomes)}
+            </button>
+            <span class="donut-add-income-hint">+ Tocar para anotar</span>
+          </div>
+        </div>
+      </div>
+
+      ${aroundAndBottom}
+      ${slot11}
+      ${slot12More}
+    </section>
+
+    <div class="quick-actions-row">
+      <button type="button" class="quick-btn expense" id="quick-add-expense">
+        ${renderIcon("plus", 18)}
+        <span>Nuevo gasto</span>
+      </button>
+      <button type="button" class="quick-btn income" id="quick-add-income">
+        ${renderIcon("plus", 18)}
+        <span>Nuevo ingreso</span>
+      </button>
+    </div>
+  `;
+}
+
+/* ============================================================================
+ * TAB 1: CUENTAS (MÉTODOS DE PAGO), COMERCIOS Y VEHÍCULOS
+ * ============================================================================ */
+
+function renderAccountsTab() {
+  const metodosHtml = state.data.metodos_pago
+    .map((m) => {
+      const ing = state.data.ingresos
+        .filter((i) => i.id_metodo === m.id_metodo)
+        .reduce((s, i) => s + Number(i.importe || 0), 0);
+      const gas = state.data.gastos
+        .filter((g) => g.id_metodo === m.id_metodo)
+        .reduce((s, g) => s + Number(g.importe || 0), 0);
+      const saldo = ing - gas;
+      const isOwned = m.user_id !== null;
+      return `
+        <div class="tx-item">
+          <div class="tx-icon" style="background: #7b1fa2;">${renderIcon("wallet", 18)}</div>
+          <div class="tx-body">
+            <div class="tx-title">
+              <span>${escapeHtml(m.nombre)}</span>
+              ${!isOwned ? `<span class="badge-global">Base</span>` : ""}
+            </div>
+            <div class="tx-meta">Ingresos: ${formatMoneyCompact(ing)} · Gastos: ${formatMoneyCompact(gas)}</div>
+          </div>
+          <div class="tx-right">
+            <span class="tx-amount ${saldo >= 0 ? "income" : "expense"}">${formatMoney(saldo)}</span>
+            ${
+              isOwned
+                ? `<div class="tx-actions">
+                    <button class="icon-mini-btn danger" data-del-table="metodos_pago" data-del-key="id_metodo" data-del-id="${m.id_metodo}" title="Eliminar">${renderIcon("trash", 14)}</button>
+                  </div>`
+                : ""
+            }
+          </div>
+        </div>
+      `;
+    })
+    .join("");
+
+  const comerciosHtml = state.data.comercios.length
+    ? state.data.comercios
+        .map(
+          (c) => `
+          <div class="tx-item">
+            <div class="tx-icon" style="background: #4A90E2;">${renderIcon("store", 18)}</div>
+            <div class="tx-body">
+              <div class="tx-title">${escapeHtml(c.nombre)}</div>
+              <div class="tx-meta">${escapeHtml(c.tipo_ubicacion || "Físico")}${c.ciudad ? ` · ${escapeHtml(c.ciudad)}` : ""}</div>
+            </div>
+            <div class="tx-right">
+              <div class="tx-actions">
+                <button class="icon-mini-btn danger" data-del-table="comercios" data-del-key="id_comercio" data-del-id="${c.id_comercio}" title="Eliminar">${renderIcon("trash", 14)}</button>
+              </div>
+            </div>
+          </div>
+        `
+        )
+        .join("")
+    : `<div class="empty-state">No has añadido comercios aún (opcional al registrar gastos).</div>`;
+
+  const vehiculosHtml = state.data.vehiculos.length
+    ? state.data.vehiculos
+        .map(
+          (v) => `
+          <div class="tx-item">
+            <div class="tx-icon" style="background: #D0021B;">${renderIcon("car", 18)}</div>
+            <div class="tx-body">
+              <div class="tx-title">${escapeHtml(v.alias)}</div>
+              <div class="tx-meta">${escapeHtml(v.modelo || "Sin modelo")}${v.matricula ? ` · ${escapeHtml(v.matricula)}` : ""}</div>
+            </div>
+            <div class="tx-right">
+              <div class="tx-actions">
+                <button class="icon-mini-btn danger" data-del-table="vehiculos" data-del-key="id_vehiculo" data-del-id="${v.id_vehiculo}" title="Eliminar">${renderIcon("trash", 14)}</button>
+              </div>
+            </div>
+          </div>
+        `
+        )
+        .join("")
+    : `<div class="empty-state">No has registrado vehículos propios todavía.</div>`;
+
+  return `
+    <div class="section-header">
+      <h2 class="section-title">Métodos de pago / Cuentas</h2>
+      <button class="chip-btn primary" id="btn-add-metodo">${renderIcon("plus", 14)} Añadir</button>
+    </div>
+    <div class="tx-list">${metodosHtml}</div>
+
+    <div class="divider"></div>
+    <div class="section-header">
+      <h2 class="section-title">Comercios y lugares</h2>
+      <button class="chip-btn" id="btn-add-comercio">${renderIcon("plus", 14)} Añadir</button>
+    </div>
+    <div class="tx-list">${comerciosHtml}</div>
+
+    <div class="divider"></div>
+    <div class="section-header">
+      <h2 class="section-title">Vehículos propios</h2>
+      <button class="chip-btn" id="btn-add-vehiculo">${renderIcon("plus", 14)} Añadir</button>
+    </div>
+    <div class="tx-list">${vehiculosHtml}</div>
+  `;
+}
+
+/* ============================================================================
+ * TAB 3: MOVIMIENTOS (GASTOS + INGRESOS)
+ * ============================================================================ */
+
+function renderTransactionsTab() {
+  const { catMap, subMap, metMap, fueMap, comMap, vehMap } = buildLookupMaps();
+
+  const sourceGastos = state.txAllHistory
+    ? filterByMetodo(state.data.gastos)
+    : filterByMetodo(state.data.gastos).filter((g) => String(g.fecha).startsWith(state.selectedMonth));
+
+  const sourceIngresos = state.txAllHistory
+    ? filterByMetodo(state.data.ingresos)
+    : filterByMetodo(state.data.ingresos).filter((i) => String(i.fecha).startsWith(state.selectedMonth));
+
+  let combined = [];
+
+  for (const g of sourceGastos) {
+    const sub = subMap.get(g.id_subcategoria);
+    const cat = sub ? catMap.get(sub.id_categoria) : null;
+    if (state.txCategoryFilter && (!cat || cat.id_categoria !== state.txCategoryFilter)) continue;
+    const metodo = metMap.get(g.id_metodo);
+    const comercio = g.id_comercio ? comMap.get(g.id_comercio) : null;
+    const vehiculo = g.id_vehiculo ? vehMap.get(g.id_vehiculo) : null;
+    combined.push({
+      type: "gasto",
+      id: g.id_gasto,
+      fecha: g.fecha,
+      importe: Number(g.importe),
+      fixed: Boolean(g.es_gasto_fijo),
+      title: sub?.nombre || "Gasto",
+      subtitle: [
+        cat?.nombre,
+        metodo?.nombre,
+        comercio?.nombre,
+        vehiculo?.alias,
+        g.descripcion
+      ]
+        .filter(Boolean)
+        .join(" · "),
+      icon: cat?.icono || "shopping-bag",
+      color: cat?.color_hex || "#e05252",
+      raw: g
+    });
+  }
+
+  if (!state.txCategoryFilter) {
+    for (const i of sourceIngresos) {
+      const fuente = fueMap.get(i.id_fuente);
+      const metodo = metMap.get(i.id_metodo);
+      combined.push({
+        type: "ingreso",
+        id: i.id_ingreso,
+        fecha: i.fecha,
+        importe: Number(i.importe),
+        fixed: Boolean(i.es_ingreso_fijo),
+        title: fuente?.nombre || "Ingreso",
+        subtitle: [metodo?.nombre, i.descripcion].filter(Boolean).join(" · "),
+        icon: "trending-up",
+        color: "#27a89a",
+        raw: i
+      });
+    }
+  }
+
+  if (state.txFilter === "gastos") combined = combined.filter((x) => x.type === "gasto");
+  if (state.txFilter === "ingresos") combined = combined.filter((x) => x.type === "ingreso");
+  if (state.txFilter === "fijos") combined = combined.filter((x) => x.fixed);
+
+  if (state.txSearch.trim()) {
+    const q = state.txSearch.trim().toLowerCase();
+    combined = combined.filter(
+      (x) =>
+        x.title.toLowerCase().includes(q) ||
+        x.subtitle.toLowerCase().includes(q) ||
+        x.fecha.includes(q)
+    );
+  }
+
+  combined.sort((a, b) => b.fecha.localeCompare(a.fecha) || b.id - a.id);
+
+  const activeCatObj = state.txCategoryFilter ? catMap.get(state.txCategoryFilter) : null;
+
+  const listHtml = combined.length
+    ? combined
+        .map(
+          (item) => `
+          <div class="tx-item">
+            <div class="tx-icon" style="background: ${escapeHtml(item.color)};">
+              ${renderIcon(item.icon, 18)}
+            </div>
+            <div class="tx-body">
+              <div class="tx-title">
+                <span>${escapeHtml(item.title)}</span>
+                ${item.fixed ? `<span class="badge-fixed">Fijo</span>` : ""}
+              </div>
+              <div class="tx-meta">${escapeHtml(item.fecha)}${item.subtitle ? ` · ${escapeHtml(item.subtitle)}` : ""}</div>
+            </div>
+            <div class="tx-right">
+              <span class="tx-amount ${item.type === "gasto" ? "expense" : "income"}">
+                ${item.type === "gasto" ? "-" : "+"}${formatMoney(item.importe)}
+              </span>
+              <div class="tx-actions">
+                <button class="icon-mini-btn" data-edit-type="${item.type}" data-edit-id="${item.id}" title="Editar">${renderIcon("edit", 14)}</button>
+                <button class="icon-mini-btn danger" data-del-tx-type="${item.type}" data-del-tx-id="${item.id}" title="Eliminar">${renderIcon("trash", 14)}</button>
+              </div>
+            </div>
+          </div>
+        `
+        )
+        .join("")
+    : `<div class="empty-state">No hay movimientos para este filtro.</div>`;
+
+  return `
+    <div class="section-header">
+      <h2 class="section-title">Movimientos</h2>
+      <div style="display:flex; gap:6px;">
+        <button class="chip-btn" id="btn-tx-add-gasto">${renderIcon("plus", 14)} Gasto</button>
+        <button class="chip-btn primary" id="btn-tx-add-ingreso">${renderIcon("plus", 14)} Ingreso</button>
+      </div>
+    </div>
+
+    ${
+      activeCatObj
+        ? `<div class="mode-banner" style="border-radius:10px; margin-bottom:10px;">
+            <span>Filtrado por categoría: <strong>${escapeHtml(activeCatObj.nombre)}</strong></span>
+            <button type="button" class="mode-banner-btn" id="btn-clear-cat-filter">Ver todas</button>
+          </div>`
+        : ""
+    }
+
+    <div class="filter-row">
+      ${[
+        ["all", "Todos"],
+        ["gastos", "Gastos"],
+        ["ingresos", "Ingresos"],
+        ["fijos", "Fijos"]
+      ]
+        .map(
+          ([k, lbl]) =>
+            `<button class="filter-pill ${state.txFilter === k ? "active" : ""}" data-tx-filter="${k}">${lbl}</button>`
+        )
+        .join("")}
+      <button class="filter-pill ${state.txAllHistory ? "active" : ""}" id="btn-toggle-history">
+        ${state.txAllHistory ? "Todo el historial" : "Solo mes actual"}
+      </button>
+    </div>
+
+    <div class="search-box">
+      ${renderIcon("search", 16)}
+      <input id="tx-search-input" type="search" placeholder="Buscar por comercio, nota, subcategoría..." value="${escapeHtml(state.txSearch)}" />
+    </div>
+
+    <div class="tx-list">${listHtml}</div>
+  `;
+}
+
+/* ============================================================================
+ * TAB 4: FIJOS Y CATÁLOGOS (GESTIÓN DE CATEGORÍAS, SUBCATEGORÍAS, FUENTES)
+ * ============================================================================ */
+
+function renderCatalogsTab() {
+  const { catMap, subMap, fueMap } = buildLookupMaps();
+  const { gastos, ingresos } = getMonthRecords();
+  const fixedGastos = gastos.filter((g) => g.es_gasto_fijo);
+  const fixedIngresos = ingresos.filter((i) => i.es_ingreso_fijo);
+  const totalFixedOut = fixedGastos.reduce((s, g) => s + Number(g.importe || 0), 0);
+  const totalFixedIn = fixedIngresos.reduce((s, i) => s + Number(i.importe || 0), 0);
+
+  const catsHtml = state.data.categorias
+    .map((c) => {
+      const subs = state.data.subcategorias.filter((s) => s.id_categoria === c.id_categoria);
+      const isOwned = c.user_id !== null;
+      return `
+        <div class="card" style="padding:12px;">
+          <div style="display:flex; align-items:center; justify-content:space-between; gap:8px;">
+            <div style="display:flex; align-items:center; gap:10px;">
+              <span class="tx-icon" style="width:34px; height:34px; background:${escapeHtml(c.color_hex)};">
+                ${renderIcon(c.icono, 17)}
+              </span>
+              <div>
+                <div style="font-size:0.88rem; font-weight:700;">
+                  ${escapeHtml(c.nombre)}
+                  ${!isOwned ? `<span class="badge-global">Global</span>` : ""}
+                </div>
+                <div style="font-size:0.73rem; color:var(--text-muted);">
+                  ${subs.length} subcategorías
+                </div>
+              </div>
+            </div>
+            <div style="display:flex; gap:4px;">
+              <button class="chip-btn" data-add-sub-cat="${c.id_categoria}">${renderIcon("plus", 13)} Subcat.</button>
+              ${
+                isOwned
+                  ? `<button class="icon-mini-btn danger" data-del-table="categorias" data-del-key="id_categoria" data-del-id="${c.id_categoria}" title="Eliminar">${renderIcon("trash", 14)}</button>`
+                  : ""
+              }
+            </div>
+          </div>
+          ${
+            subs.length
+              ? `<div style="display:flex; flex-wrap:wrap; gap:6px; margin-top:10px;">
+                  ${subs
+                    .map(
+                      (s) => `
+                      <span class="filter-pill" style="display:inline-flex; align-items:center; gap:5px; font-size:0.72rem; padding:4px 9px;">
+                        ${escapeHtml(s.nombre)}
+                        ${
+                          s.user_id !== null
+                            ? `<button type="button" data-del-table="subcategorias" data-del-key="id_subcategoria" data-del-id="${s.id_subcategoria}" style="color:#dc2626; font-weight:700;">×</button>`
+                            : ""
+                        }
+                      </span>
+                    `
+                    )
+                    .join("")}
+                </div>`
+              : ""
+          }
+        </div>
+      `;
+    })
+    .join("");
+
+  const fuentesHtml = state.data.fuentes_ingreso
+    .map(
+      (f) => `
+      <span class="filter-pill" style="display:inline-flex; align-items:center; gap:6px;">
+        ${escapeHtml(f.nombre)}
+        ${
+          f.user_id !== null
+            ? `<button type="button" data-del-table="fuentes_ingreso" data-del-key="id_fuente" data-del-id="${f.id_fuente}" style="color:#dc2626; font-weight:700;">×</button>`
+            : ""
+        }
+      </span>
+    `
+    )
+    .join("");
+
+  return `
+    <div class="section-header">
+      <h2 class="section-title">Movimientos fijos del mes</h2>
+    </div>
+    <div class="kpi-grid">
+      <div class="kpi-card">
+        <div class="kpi-label">Gastos fijos</div>
+        <div class="kpi-value expense">${formatMoney(totalFixedOut)}</div>
+        <div class="helper-note">${fixedGastos.length} conceptos</div>
+      </div>
+      <div class="kpi-card">
+        <div class="kpi-label">Ingresos fijos</div>
+        <div class="kpi-value income">${formatMoney(totalFixedIn)}</div>
+        <div class="helper-note">${fixedIngresos.length} conceptos</div>
+      </div>
+    </div>
+
+    ${
+      fixedGastos.length
+        ? `<div class="tx-list" style="margin-bottom:14px;">
+            ${fixedGastos
+              .map((g) => {
+                const sub = subMap.get(g.id_subcategoria);
+                const cat = sub ? catMap.get(sub.id_categoria) : null;
+                return `
+                  <div class="tx-item">
+                    <div class="tx-icon" style="background:${escapeHtml(cat?.color_hex || "#9327b4")};">
+                      ${renderIcon(cat?.icono || "repeat", 17)}
+                    </div>
+                    <div class="tx-body">
+                      <div class="tx-title">${escapeHtml(sub?.nombre || "Gasto fijo")}</div>
+                      <div class="tx-meta">${escapeHtml(g.fecha)}${g.descripcion ? ` · ${escapeHtml(g.descripcion)}` : ""}</div>
+                    </div>
+                    <div class="tx-amount expense">-${formatMoney(g.importe)}</div>
+                  </div>
+                `;
+              })
+              .join("")}
+          </div>`
+        : `<div class="card helper-note">Marca "Es gasto fijo" al guardar un gasto (alquiler, luz, gimnasio) para controlar tus compromisos mensuales.</div>`
+    }
+
+    <div class="divider"></div>
+    <div class="section-header">
+      <h2 class="section-title">Categorías y subcategorías</h2>
+      <button class="chip-btn primary" id="btn-add-categoria">${renderIcon("plus", 14)} Nueva</button>
+    </div>
+    ${catsHtml}
+
+    <div class="divider"></div>
+    <div class="section-header">
+      <h2 class="section-title">Fuentes de ingreso</h2>
+      <button class="chip-btn" id="btn-add-fuente">${renderIcon("plus", 14)} Nueva</button>
+    </div>
+    <div style="display:flex; flex-wrap:wrap; gap:6px;">${fuentesHtml}</div>
+    ${
+      fixedIngresos.length
+        ? `<p class="helper-note" style="margin-top:10px;">Ingresos fijos este mes: ${fixedIngresos
+            .map((i) => `${escapeHtml(fueMap.get(i.id_fuente)?.nombre || "Ingreso")} (${formatMoneyCompact(i.importe)})`)
+            .join(", ")}</p>`
+        : ""
+    }
+  `;
+}
+
+/* ============================================================================
+ * TAB 5: RESUMEN (VISTA resumen_ahorro_mensual + BARRAS POR CATEGORÍA)
+ * ============================================================================ */
+
+function renderOverviewTab() {
+  const { subMap } = buildLookupMaps();
+  const { gastos, ingresos } = getMonthRecords();
+  const statsMap = getCategoryStatsForMonth(gastos, subMap);
+
+  const totalGastos = gastos.reduce((s, g) => s + Number(g.importe || 0), 0);
+  const totalIngresos = ingresos.reduce((s, i) => s + Number(i.importe || 0), 0);
+  const ahorroNeto = totalIngresos - totalGastos;
+  const pctAhorro = totalIngresos > 0 ? ((ahorroNeto / totalIngresos) * 100).toFixed(1) : "0.0";
+
+  const breakdown = state.data.categorias
+    .map((c) => ({ cat: c, total: statsMap.get(c.id_categoria)?.total || 0 }))
+    .filter((x) => x.total > 0)
+    .sort((a, b) => b.total - a.total);
+
+  const barsHtml = breakdown.length
+    ? breakdown
+        .map(({ cat, total }) => {
+          const pct = totalGastos > 0 ? Math.round((total / totalGastos) * 100) : 0;
+          return `
+            <div class="progress-row">
+              <div class="progress-head">
+                <span>${escapeHtml(cat.nombre)} (${pct}%)</span>
+                <span>${formatMoney(total)}</span>
+              </div>
+              <div class="progress-track">
+                <div class="progress-fill" style="width:${pct}%; background:${escapeHtml(cat.color_hex)};"></div>
+              </div>
+            </div>
+          `;
+        })
+        .join("")
+    : `<div class="empty-state">Aún no hay gastos en ${escapeHtml(formatMonthLabel(state.selectedMonth))}.</div>`;
+
+  const historyRows = state.data.resumenMensual.length
+    ? state.data.resumenMensual
+        .map(
+          (row) => `
+          <div class="tx-item">
+            <div class="tx-icon" style="background:${Number(row.ahorro_neto) >= 0 ? "#27a89a" : "#e05252"};">
+              ${renderIcon("calendar", 17)}
+            </div>
+            <div class="tx-body">
+              <div class="tx-title">${escapeHtml(formatMonthLabel(row.mes))}</div>
+              <div class="tx-meta">Ingresos: ${formatMoneyCompact(row.ingresos)} · Gastos: ${formatMoneyCompact(row.gastos)}</div>
+            </div>
+            <div class="tx-right">
+              <span class="tx-amount ${Number(row.ahorro_neto) >= 0 ? "income" : "expense"}">
+                ${Number(row.ahorro_neto) >= 0 ? "+" : ""}${formatMoney(row.ahorro_neto)}
+              </span>
+              <span class="tx-meta">${row.porcentaje_ahorro != null ? `${row.porcentaje_ahorro}% ahorro` : "Sin ingresos"}</span>
+            </div>
+          </div>
+        `
+        )
+        .join("")
+    : `<div class="empty-state">Sin histórico mensual todavía.</div>`;
+
+  return `
+    <div class="section-header">
+      <h2 class="section-title">Resumen · ${escapeHtml(formatMonthLabel(state.selectedMonth))}</h2>
+    </div>
+
+    <div class="kpi-grid">
+      <div class="kpi-card">
+        <div class="kpi-label">Ingresos</div>
+        <div class="kpi-value income">${formatMoney(totalIngresos)}</div>
+      </div>
+      <div class="kpi-card">
+        <div class="kpi-label">Gastos</div>
+        <div class="kpi-value expense">${formatMoney(totalGastos)}</div>
+      </div>
+      <div class="kpi-card">
+        <div class="kpi-label">Ahorro neto</div>
+        <div class="kpi-value ${ahorroNeto >= 0 ? "income" : "expense"}">${formatMoney(ahorroNeto)}</div>
+      </div>
+      <div class="kpi-card">
+        <div class="kpi-label">% Ahorro</div>
+        <div class="kpi-value purple">${pctAhorro}%</div>
+      </div>
+    </div>
+
+    <div class="card">
+      <h3 class="section-title" style="font-size:0.92rem; margin-bottom:12px;">Gastos por categoría</h3>
+      ${barsHtml}
+    </div>
+
+    <div class="section-header">
+      <h2 class="section-title">Histórico (resumen_ahorro_mensual)</h2>
+    </div>
+    <div class="tx-list">${historyRows}</div>
+  `;
+}
+
+/* ============================================================================
+ * MODALES: NUEVO / EDITAR GASTO, INGRESO, CATÁLOGOS, PERFIL Y SUPABASE
+ * ============================================================================ */
+
+function openGastoModal({ preselectedCategoryId = null, existing = null } = {}) {
+  const { subMap } = buildLookupMaps();
+  const initialSub = existing ? subMap.get(existing.id_subcategoria) : null;
+  let activeCatId = existing
+    ? initialSub?.id_categoria
+    : preselectedCategoryId || state.data.categorias[0]?.id_categoria;
+
+  const renderFormBody = () => {
+    const subs = state.data.subcategorias.filter((s) => s.id_categoria === Number(activeCatId));
+    return `
+      <form id="gasto-form">
+        <div class="form-group">
+          <label class="form-label" for="gasto-importe">Importe</label>
+          <input id="gasto-importe" type="number" step="0.01" min="0.01" class="form-input amount-input" placeholder="0.00" value="${existing ? existing.importe : ""}" required autofocus />
+        </div>
+
+        <div class="form-row-2">
+          <div class="form-group">
+            <label class="form-label" for="gasto-categoria">Categoría</label>
+            <select id="gasto-categoria" class="form-select">
+              ${state.data.categorias
+                .map(
+                  (c) =>
+                    `<option value="${c.id_categoria}" ${Number(c.id_categoria) === Number(activeCatId) ? "selected" : ""}>${escapeHtml(c.nombre)}</option>`
+                )
+                .join("")}
+            </select>
+          </div>
+          <div class="form-group">
+            <label class="form-label" for="gasto-subcategoria">Subcategoría</label>
+            <select id="gasto-subcategoria" class="form-select" required>
+              ${
+                subs.length
+                  ? subs
+                      .map(
+                        (s) =>
+                          `<option value="${s.id_subcategoria}" ${existing && existing.id_subcategoria === s.id_subcategoria ? "selected" : ""}>${escapeHtml(s.nombre)}</option>`
+                      )
+                      .join("")
+                  : `<option value="">Sin subcategorías</option>`
+              }
+            </select>
+          </div>
+        </div>
+
+        <div class="form-row-2">
+          <div class="form-group">
+            <label class="form-label" for="gasto-metodo">Método de pago</label>
+            <select id="gasto-metodo" class="form-select" required>
+              ${state.data.metodos_pago
+                .map(
+                  (m) =>
+                    `<option value="${m.id_metodo}" ${
+                      existing
+                        ? existing.id_metodo === m.id_metodo
+                          ? "selected"
+                          : ""
+                        : Number(state.selectedMetodoId) === m.id_metodo
+                        ? "selected"
+                        : ""
+                    }>${escapeHtml(m.nombre)}</option>`
+                )
+                .join("")}
+            </select>
+          </div>
+          <div class="form-group">
+            <label class="form-label" for="gasto-fecha">Fecha</label>
+            <input id="gasto-fecha" type="date" class="form-input" value="${existing ? existing.fecha : todayISO()}" required />
+          </div>
+        </div>
+
+        <div class="form-row-2">
+          <div class="form-group">
+            <label class="form-label" for="gasto-comercio">Comercio (opcional)</label>
+            <select id="gasto-comercio" class="form-select">
+              <option value="">— Ninguno —</option>
+              ${state.data.comercios
+                .map(
+                  (c) =>
+                    `<option value="${c.id_comercio}" ${existing && existing.id_comercio === c.id_comercio ? "selected" : ""}>${escapeHtml(c.nombre)}</option>`
+                )
+                .join("")}
+            </select>
+          </div>
+          <div class="form-group">
+            <label class="form-label" for="gasto-vehiculo">Vehículo (opcional)</label>
+            <select id="gasto-vehiculo" class="form-select">
+              <option value="">— Ninguno —</option>
+              ${state.data.vehiculos
+                .map(
+                  (v) =>
+                    `<option value="${v.id_vehiculo}" ${existing && existing.id_vehiculo === v.id_vehiculo ? "selected" : ""}>${escapeHtml(v.alias)}</option>`
+                )
+                .join("")}
+            </select>
+          </div>
+        </div>
+
+        <div class="form-group">
+          <label class="form-label" for="gasto-descripcion">Descripción / Nota</label>
+          <input id="gasto-descripcion" type="text" class="form-input" placeholder="Ej. Compra semanal" value="${escapeHtml(existing?.descripcion || "")}" />
+        </div>
+
+        <div class="form-group">
+          <label class="checkbox-row">
+            <input id="gasto-fijo" type="checkbox" ${existing?.es_gasto_fijo ? "checked" : ""} />
+            <span>Marcar como gasto fijo mensual</span>
+          </label>
+        </div>
+
+        <button type="submit" class="btn-primary" id="btn-save-gasto">
+          ${existing ? "Actualizar gasto" : "Guardar gasto"}
+        </button>
+
+        ${
+          !existing && preselectedCategoryId
+            ? `<button type="button" class="btn-secondary" id="btn-view-cat-tx" style="margin-top:8px;">
+                Ver movimientos de esta categoría
+              </button>`
+            : ""
+        }
+      </form>
+    `;
+  };
+
+  openModal(existing ? "Editar gasto" : "Nuevo gasto", renderFormBody(), () => {
+    const catSelect = document.getElementById("gasto-categoria");
+    const subSelect = document.getElementById("gasto-subcategoria");
+
+    catSelect.addEventListener("change", () => {
+      activeCatId = Number(catSelect.value);
+      const subs = state.data.subcategorias.filter((s) => s.id_categoria === activeCatId);
+      subSelect.innerHTML = subs.length
+        ? subs.map((s) => `<option value="${s.id_subcategoria}">${escapeHtml(s.nombre)}</option>`).join("")
+        : `<option value="">Crea primero una subcategoría en Fijos</option>`;
+    });
+
+    document.getElementById("btn-view-cat-tx")?.addEventListener("click", () => {
+      state.txCategoryFilter = Number(preselectedCategoryId);
+      state.txFilter = "gastos";
+      state.tab = "transactions";
+      closeModal();
+      render();
+    });
+
+    document.getElementById("gasto-form").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const id_subcategoria = Number(subSelect.value);
+      if (!id_subcategoria) {
+        showToast("Selecciona o crea una subcategoría válida", "error");
+        return;
+      }
+      const btn = document.getElementById("btn-save-gasto");
+      btn.disabled = true;
+      try {
+        const payload = {
+          importe: Number(document.getElementById("gasto-importe").value),
+          id_subcategoria,
+          id_metodo: Number(document.getElementById("gasto-metodo").value),
+          fecha: document.getElementById("gasto-fecha").value,
+          id_comercio: document.getElementById("gasto-comercio").value
+            ? Number(document.getElementById("gasto-comercio").value)
+            : null,
+          id_vehiculo: document.getElementById("gasto-vehiculo").value
+            ? Number(document.getElementById("gasto-vehiculo").value)
+            : null,
+          descripcion: document.getElementById("gasto-descripcion").value.trim() || null,
+          es_gasto_fijo: document.getElementById("gasto-fijo").checked
+        };
+        await dataService.saveRecord("gastos", "id_gasto", payload, existing?.id_gasto || null);
+        closeModal();
+        showToast(existing ? "Gasto actualizado" : "Gasto guardado", "success");
+        await refreshData();
+      } catch (err) {
+        showToast(err.message || "No se pudo guardar el gasto", "error");
+        btn.disabled = false;
+      }
+    });
+  });
+}
+
+function openIngresoModal(existing = null) {
+  const html = `
+    <form id="ingreso-form">
+      <div class="form-group">
+        <label class="form-label" for="ing-importe">Importe</label>
+        <input id="ing-importe" type="number" step="0.01" min="0.01" class="form-input amount-input" placeholder="0.00" value="${existing ? existing.importe : ""}" required autofocus />
+      </div>
+
+      <div class="form-row-2">
+        <div class="form-group">
+          <label class="form-label" for="ing-fuente">Fuente de ingreso</label>
+          <select id="ing-fuente" class="form-select" required>
+            ${state.data.fuentes_ingreso
+              .map(
+                (f) =>
+                  `<option value="${f.id_fuente}" ${existing && existing.id_fuente === f.id_fuente ? "selected" : ""}>${escapeHtml(f.nombre)}</option>`
+              )
+              .join("")}
+          </select>
+        </div>
+        <div class="form-group">
+          <label class="form-label" for="ing-metodo">Cuenta / Método</label>
+          <select id="ing-metodo" class="form-select" required>
+            ${state.data.metodos_pago
+              .map(
+                (m) =>
+                  `<option value="${m.id_metodo}" ${existing && existing.id_metodo === m.id_metodo ? "selected" : ""}>${escapeHtml(m.nombre)}</option>`
+              )
+              .join("")}
+          </select>
+        </div>
+      </div>
+
+      <div class="form-row-2">
+        <div class="form-group">
+          <label class="form-label" for="ing-fecha">Fecha</label>
+          <input id="ing-fecha" type="date" class="form-input" value="${existing ? existing.fecha : todayISO()}" required />
+        </div>
+        <div class="form-group">
+          <label class="form-label" for="ing-descripcion">Descripción</label>
+          <input id="ing-descripcion" type="text" class="form-input" placeholder="Ej. Nómina" value="${escapeHtml(existing?.descripcion || "")}" />
+        </div>
+      </div>
+
+      <div class="form-group">
+        <label class="checkbox-row">
+          <input id="ing-fijo" type="checkbox" ${existing ? (existing.es_ingreso_fijo ? "checked" : "") : "checked"} />
+          <span>Es un ingreso fijo mensual</span>
+        </label>
+      </div>
+
+      <button type="submit" class="btn-primary" id="btn-save-ingreso">
+        ${existing ? "Actualizar ingreso" : "Guardar ingreso"}
+      </button>
+    </form>
+  `;
+
+  openModal(existing ? "Editar ingreso" : "Nuevo ingreso", html, () => {
+    document.getElementById("ingreso-form").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const btn = document.getElementById("btn-save-ingreso");
+      btn.disabled = true;
+      try {
+        const payload = {
+          importe: Number(document.getElementById("ing-importe").value),
+          id_fuente: Number(document.getElementById("ing-fuente").value),
+          id_metodo: Number(document.getElementById("ing-metodo").value),
+          fecha: document.getElementById("ing-fecha").value,
+          descripcion: document.getElementById("ing-descripcion").value.trim() || null,
+          es_ingreso_fijo: document.getElementById("ing-fijo").checked
+        };
+        await dataService.saveRecord("ingresos", "id_ingreso", payload, existing?.id_ingreso || null);
+        closeModal();
+        showToast(existing ? "Ingreso actualizado" : "Ingreso guardado", "success");
+        await refreshData();
+      } catch (err) {
+        showToast(err.message || "No se pudo guardar el ingreso", "error");
+        btn.disabled = false;
+      }
+    });
+  });
+}
+
+function openMoreCategoriesModal() {
+  const { subMap } = buildLookupMaps();
+  const { gastos } = getMonthRecords();
+  const statsMap = getCategoryStatsForMonth(gastos, subMap);
+
+  const listHtml = state.data.categorias
+    .map((c) => {
+      const total = statsMap.get(c.id_categoria)?.total || 0;
+      return `
+        <button type="button" class="tx-item" data-pick-cat="${c.id_categoria}" style="width:100%; text-align:left;">
+          <span class="tx-icon" style="background:${escapeHtml(c.color_hex)};">${renderIcon(c.icono, 18)}</span>
+          <span class="tx-body">
+            <span class="tx-title">${escapeHtml(c.nombre)}</span>
+          </span>
+          <span class="tx-amount" style="color:${escapeHtml(c.color_hex)};">${formatMoneyCompact(total)}</span>
+        </button>
+      `;
+    })
+    .join("");
+
+  openModal(
+    "Todas las categorías",
+    `<div class="tx-list">${listHtml}</div>
+     <div style="margin-top:12px;">
+       <button type="button" class="btn-primary" id="btn-modal-new-cat">+ Crear categoría personalizada</button>
+     </div>`,
+    () => {
+      document.querySelectorAll("[data-pick-cat]").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          const catId = Number(btn.dataset.pickCat);
+          openGastoModal({ preselectedCategoryId: catId });
+        });
+      });
+      document.getElementById("btn-modal-new-cat")?.addEventListener("click", openNewCategoriaModal);
+    }
+  );
+}
+
+function openNewCategoriaModal() {
+  const html = `
+    <form id="cat-form">
+      <div class="form-group">
+        <label class="form-label" for="cat-nombre">Nombre de la categoría</label>
+        <input id="cat-nombre" class="form-input" placeholder="Ej. Mascotas" required />
+      </div>
+      <div class="form-row-2">
+        <div class="form-group">
+          <label class="form-label" for="cat-icono">Icono</label>
+          <select id="cat-icono" class="form-select">
+            ${CATEGORY_ICON_OPTIONS.map((o) => `<option value="${o.value}">${escapeHtml(o.label)}</option>`).join("")}
+          </select>
+        </div>
+        <div class="form-group">
+          <label class="form-label" for="cat-color">Color</label>
+          <input id="cat-color" type="color" class="form-input" value="#FF7043" style="height:42px; padding:4px;" />
+        </div>
+      </div>
+      <button type="submit" class="btn-primary">Guardar categoría</button>
+    </form>
+  `;
+  openModal("Nueva categoría", html, () => {
+    document.getElementById("cat-form").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      try {
+        await dataService.saveRecord("categorias", "id_categoria", {
+          nombre: document.getElementById("cat-nombre").value.trim(),
+          icono: document.getElementById("cat-icono").value,
+          color_hex: document.getElementById("cat-color").value
+        });
+        closeModal();
+        showToast("Categoría creada", "success");
+        await refreshData();
+      } catch (err) {
+        showToast(err.message, "error");
+      }
+    });
+  });
+}
+
+function openSimpleNameModal(title, table, idKey, placeholder, extraPayload = {}) {
+  openModal(
+    title,
+    `<form id="simple-form">
+      <div class="form-group">
+        <label class="form-label" for="simple-name">Nombre</label>
+        <input id="simple-name" class="form-input" placeholder="${escapeHtml(placeholder)}" required autofocus />
+      </div>
+      <button type="submit" class="btn-primary">Guardar</button>
+    </form>`,
+    () => {
+      document.getElementById("simple-form").addEventListener("submit", async (e) => {
+        e.preventDefault();
+        try {
+          await dataService.saveRecord(table, idKey, {
+            nombre: document.getElementById("simple-name").value.trim(),
+            ...extraPayload
+          });
+          closeModal();
+          showToast("Guardado correctamente", "success");
+          await refreshData();
+        } catch (err) {
+          showToast(err.message, "error");
+        }
+      });
+    }
+  );
+}
+
+function openComercioModal() {
+  openModal(
+    "Nuevo comercio o lugar",
+    `<form id="comercio-form">
+      <div class="form-group">
+        <label class="form-label" for="com-nombre">Nombre</label>
+        <input id="com-nombre" class="form-input" placeholder="Ej. Lidl, Amazon, Iberdrola" required />
+      </div>
+      <div class="form-row-2">
+        <div class="form-group">
+          <label class="form-label" for="com-tipo">Tipo</label>
+          <select id="com-tipo" class="form-select">
+            <option value="Físico">Físico</option>
+            <option value="Internet">Internet</option>
+            <option value="Domiciliado">Domiciliado</option>
+          </select>
+        </div>
+        <div class="form-group">
+          <label class="form-label" for="com-ciudad">Ciudad (opcional)</label>
+          <input id="com-ciudad" class="form-input" placeholder="Ej. Valencia" />
+        </div>
+      </div>
+      <button type="submit" class="btn-primary">Guardar comercio</button>
+    </form>`,
+    () => {
+      document.getElementById("comercio-form").addEventListener("submit", async (e) => {
+        e.preventDefault();
+        try {
+          await dataService.saveRecord("comercios", "id_comercio", {
+            nombre: document.getElementById("com-nombre").value.trim(),
+            tipo_ubicacion: document.getElementById("com-tipo").value,
+            ciudad: document.getElementById("com-ciudad").value.trim() || null
+          });
+          closeModal();
+          showToast("Comercio añadido", "success");
+          await refreshData();
+        } catch (err) {
+          showToast(err.message, "error");
+        }
+      });
+    }
+  );
+}
+
+function openVehiculoModal() {
+  openModal(
+    "Nuevo vehículo",
+    `<form id="vehiculo-form">
+      <div class="form-group">
+        <label class="form-label" for="veh-alias">Alias</label>
+        <input id="veh-alias" class="form-input" placeholder="Ej. Coche familiar" required />
+      </div>
+      <div class="form-row-2">
+        <div class="form-group">
+          <label class="form-label" for="veh-modelo">Modelo (opcional)</label>
+          <input id="veh-modelo" class="form-input" placeholder="Ej. Toyota Corolla" />
+        </div>
+        <div class="form-group">
+          <label class="form-label" for="veh-matricula">Matrícula (opcional)</label>
+          <input id="veh-matricula" class="form-input" placeholder="1234-XYZ" />
+        </div>
+      </div>
+      <button type="submit" class="btn-primary">Guardar vehículo</button>
+    </form>`,
+    () => {
+      document.getElementById("vehiculo-form").addEventListener("submit", async (e) => {
+        e.preventDefault();
+        try {
+          await dataService.saveRecord("vehiculos", "id_vehiculo", {
+            alias: document.getElementById("veh-alias").value.trim(),
+            modelo: document.getElementById("veh-modelo").value.trim() || null,
+            matricula: document.getElementById("veh-matricula").value.trim() || null
+          });
+          closeModal();
+          showToast("Vehículo añadido", "success");
+          await refreshData();
+        } catch (err) {
+          showToast(err.message, "error");
+        }
+      });
+    }
+  );
+}
+
+function openMonthPickerModal() {
+  openModal(
+    "Seleccionar mes",
+    `<form id="month-form">
+      <div class="form-group">
+        <label class="form-label" for="month-input">Mes y año</label>
+        <input id="month-input" type="month" class="form-input" value="${escapeHtml(state.selectedMonth)}" required />
+      </div>
+      <button type="submit" class="btn-primary">Ir al mes</button>
+    </form>`,
+    () => {
+      document.getElementById("month-form").addEventListener("submit", (e) => {
+        e.preventDefault();
+        const val = document.getElementById("month-input").value;
+        if (val) {
+          state.selectedMonth = val;
+          closeModal();
+          render();
+        }
+      });
+    }
+  );
+}
+
+function openProfileModal() {
+  const isSupabase = dataService.mode === "supabase";
+  openModal(
+    "Tu cuenta",
+    `<div class="card" style="box-shadow:none; background:var(--bg-subtle);">
+      <div style="font-size:0.82rem; color:var(--text-muted);">Modo actual</div>
+      <div style="font-size:0.95rem; font-weight:700; margin-top:2px;">
+        ${isSupabase ? "Conectado a Supabase (Multi-usuario)" : "Modo Demo Local"}
+      </div>
+      <div style="font-size:0.82rem; margin-top:6px;">
+        Usuario: <strong>${escapeHtml(dataService.user?.email || "Invitado")}</strong>
+      </div>
+    </div>
+    ${
+      isSupabase
+        ? `<button type="button" class="btn-primary" id="btn-sign-out" style="margin-bottom:8px;">Cerrar sesión</button>`
+        : `<button type="button" class="btn-primary" id="btn-open-sb-from-profile" style="margin-bottom:8px;">Conectar a Supabase</button>
+           <button type="button" class="btn-secondary" id="btn-reset-demo">Reiniciar datos de ejemplo</button>`
+    }`,
+    () => {
+      document.getElementById("btn-sign-out")?.addEventListener("click", async () => {
+        await dataService.signOut();
+        closeModal();
+        showToast("Sesión cerrada");
+        render();
+      });
+      document.getElementById("btn-open-sb-from-profile")?.addEventListener("click", openSupabaseConfigModal);
+      document.getElementById("btn-reset-demo")?.addEventListener("click", async () => {
+        resetDemoDatabase();
+        closeModal();
+        showToast("Datos demo restaurados", "success");
+        await refreshData();
+      });
+    }
+  );
+}
+
+function openSupabaseConfigModal() {
+  const current = getSupabaseConfig();
+  const fromConfigFile = current?.source === "config.js";
+  openModal(
+    "Conexión con Supabase",
+    `<form id="sb-config-form">
+      <p class="helper-note" style="margin-top:0; margin-bottom:12px;">
+        Pega aquí la <strong>Project URL</strong> y la clave pública <strong>anon</strong> de tu proyecto Supabase
+        (<em>Project Settings → API</em>) para guardar y sincronizar tus datos reales en la nube.
+      </p>
+      ${
+        fromConfigFile
+          ? `<div class="mode-banner" style="border-radius:10px; margin-bottom:12px;">
+              <span>Credenciales cargadas desde <strong>config.js</strong>.</span>
+            </div>`
+          : ""
+      }
+      <div class="form-group">
+        <label class="form-label" for="sb-url">SUPABASE URL</label>
+        <input id="sb-url" type="url" class="form-input" placeholder="https://tuproyecto.supabase.co" value="${escapeHtml(current?.url || "")}" required />
+      </div>
+      <div class="form-group">
+        <label class="form-label" for="sb-key">SUPABASE ANON KEY (public)</label>
+        <input id="sb-key" type="text" class="form-input" placeholder="eyJhbGciOiJIUzI1NiIsInR5cCI6..." value="${escapeHtml(current?.anonKey || "")}" required />
+      </div>
+      <button type="submit" class="btn-primary">Guardar y conectar</button>
+      <button type="button" class="btn-secondary" id="btn-use-demo" style="margin-top:8px;">Volver a Modo Demo local</button>
+      <p class="helper-note">
+        Para compartir la app en GitHub Pages con otros usuarios, pega estos mismos dos valores dentro del archivo <code>config.js</code> y haz <code>git push</code>.
+      </p>
+    </form>`,
+    () => {
+      document.getElementById("sb-config-form").addEventListener("submit", async (e) => {
+        e.preventDefault();
+        saveLocalSupabaseConfig(
+          document.getElementById("sb-url").value,
+          document.getElementById("sb-key").value
+        );
+        closeModal();
+        await boot();
+      });
+      document.getElementById("btn-use-demo").addEventListener("click", async () => {
+        clearLocalSupabaseConfig();
+        if (window.APP_CONFIG) {
+          window.APP_CONFIG.SUPABASE_URL = "";
+          window.APP_CONFIG.SUPABASE_ANON_KEY = "";
+        }
+        closeModal();
+        await boot();
+      });
+    }
+  );
+}
+
+/* ============================================================================
+ * ENLACE DE EVENTOS DE CABECERA, NAVEGACIÓN Y PESTAÑAS
+ * ============================================================================ */
+
+function bindGlobalHeaderAndNav() {
+  document.getElementById("btn-profile")?.addEventListener("click", openProfileModal);
+  document.getElementById("btn-supabase-settings")?.addEventListener("click", openSupabaseConfigModal);
+  document.getElementById("btn-connect-banner")?.addEventListener("click", openSupabaseConfigModal);
+
+  document.getElementById("account-filter-select")?.addEventListener("change", (e) => {
+    state.selectedMetodoId = e.target.value;
+    render();
+  });
+
+  document.getElementById("btn-prev-month")?.addEventListener("click", () => {
+    state.selectedMonth = shiftMonth(state.selectedMonth, -1);
+    render();
+  });
+  document.getElementById("btn-next-month")?.addEventListener("click", () => {
+    state.selectedMonth = shiftMonth(state.selectedMonth, 1);
+    render();
+  });
+  document.getElementById("btn-pick-month")?.addEventListener("click", openMonthPickerModal);
+
+  document.querySelectorAll(".nav-item[data-tab]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      state.tab = btn.dataset.tab;
+      render();
+    });
+  });
+}
+
+function bindDeleteButtons() {
+  document.querySelectorAll("[data-del-table]").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      const table = btn.dataset.delTable;
+      const key = btn.dataset.delKey;
+      const id = Number(btn.dataset.delId);
+      if (!confirm("¿Seguro que quieres eliminar este elemento?")) return;
+      try {
+        await dataService.deleteRecord(table, key, id);
+        showToast("Eliminado correctamente", "success");
+        await refreshData();
+      } catch (err) {
+        showToast(`No se pudo eliminar: ${err.message}`, "error");
+      }
+    });
+  });
+}
+
+function bindActiveTabEvents() {
+  if (state.tab === "categories") {
+    document.querySelectorAll(".cat-tile[data-cat-id]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        openGastoModal({ preselectedCategoryId: Number(btn.dataset.catId) });
+      });
+    });
+    document.getElementById("donut-add-expense")?.addEventListener("click", () => openGastoModal());
+    document.getElementById("quick-add-expense")?.addEventListener("click", () => openGastoModal());
+    document.getElementById("donut-add-income")?.addEventListener("click", () => openIngresoModal());
+    document.getElementById("quick-add-income")?.addEventListener("click", () => openIngresoModal());
+    document.getElementById("tile-add-income")?.addEventListener("click", () => openIngresoModal());
+    document.getElementById("tile-more-categories")?.addEventListener("click", openMoreCategoriesModal);
+  }
+
+  if (state.tab === "accounts") {
+    document.getElementById("btn-add-metodo")?.addEventListener("click", () =>
+      openSimpleNameModal("Nuevo método de pago", "metodos_pago", "id_metodo", "Ej. Cuenta Ahorro, Revolut")
+    );
+    document.getElementById("btn-add-comercio")?.addEventListener("click", openComercioModal);
+    document.getElementById("btn-add-vehiculo")?.addEventListener("click", openVehiculoModal);
+    bindDeleteButtons();
+  }
+
+  if (state.tab === "transactions") {
+    document.getElementById("btn-tx-add-gasto")?.addEventListener("click", () => openGastoModal());
+    document.getElementById("btn-tx-add-ingreso")?.addEventListener("click", () => openIngresoModal());
+    document.getElementById("btn-clear-cat-filter")?.addEventListener("click", () => {
+      state.txCategoryFilter = null;
+      render();
+    });
+    document.querySelectorAll("[data-tx-filter]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        state.txFilter = btn.dataset.txFilter;
+        render();
+      });
+    });
+    document.getElementById("btn-toggle-history")?.addEventListener("click", () => {
+      state.txAllHistory = !state.txAllHistory;
+      render();
+    });
+    document.getElementById("tx-search-input")?.addEventListener("input", (e) => {
+      state.txSearch = e.target.value;
+      const pos = e.target.selectionStart;
+      render();
+      const input = document.getElementById("tx-search-input");
+      if (input) {
+        input.focus();
+        input.setSelectionRange(pos, pos);
+      }
+    });
+
+    document.querySelectorAll("[data-edit-id]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const type = btn.dataset.editType;
+        const id = Number(btn.dataset.editId);
+        if (type === "gasto") {
+          const item = state.data.gastos.find((g) => g.id_gasto === id);
+          if (item) openGastoModal({ existing: item });
+        } else {
+          const item = state.data.ingresos.find((i) => i.id_ingreso === id);
+          if (item) openIngresoModal(item);
+        }
+      });
+    });
+
+    document.querySelectorAll("[data-del-tx-id]").forEach((btn) => {
+      btn.addEventListener("click", async () => {
+        const type = btn.dataset.delTxType;
+        const id = Number(btn.dataset.delTxId);
+        if (!confirm("¿Eliminar este movimiento?")) return;
+        try {
+          if (type === "gasto") {
+            await dataService.deleteRecord("gastos", "id_gasto", id);
+          } else {
+            await dataService.deleteRecord("ingresos", "id_ingreso", id);
+          }
+          showToast("Movimiento eliminado", "success");
+          await refreshData();
+        } catch (err) {
+          showToast(err.message, "error");
+        }
+      });
+    });
+  }
+
+  if (state.tab === "catalogs") {
+    document.getElementById("btn-add-categoria")?.addEventListener("click", openNewCategoriaModal);
+    document.getElementById("btn-add-fuente")?.addEventListener("click", () =>
+      openSimpleNameModal("Nueva fuente de ingreso", "fuentes_ingreso", "id_fuente", "Ej. Clases particulares")
+    );
+    document.querySelectorAll("[data-add-sub-cat]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const id_categoria = Number(btn.dataset.addSubCat);
+        openSimpleNameModal("Nueva subcategoría", "subcategorias", "id_subcategoria", "Ej. Veterinario", {
+          id_categoria
+        });
+      });
+    });
+    bindDeleteButtons();
+  }
+}
+
+boot();
