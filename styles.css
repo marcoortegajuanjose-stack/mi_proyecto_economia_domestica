@@ -1,18 +1,18 @@
 :root {
-  --purple-dark: #7b1fa2;
-  --purple-main: #9327b4;
-  --purple-light: #ab47bc;
-  --purple-pill: rgba(255, 255, 255, 0.16);
-  --bg-backdrop: linear-gradient(160deg, #c29ff5 0%, #9873dc 100%);
-  --bg-surface: #ffffff;
-  --bg-subtle: #f6f7fb;
-  --text-main: #1f2430;
-  --text-muted: #8a92a6;
-  --border-soft: #e9ecf2;
-  --expense-red: #e05252;
-  --income-teal: #27a89a;
-  --shadow-card: 0 6px 20px rgba(31, 36, 48, 0.06);
-  --shadow-shell: 0 24px 60px rgba(45, 18, 86, 0.28);
+  --purple-dark: #0f172a;
+  --purple-main: #1e3a5f;
+  --purple-light: #2b507e;
+  --purple-pill: rgba(255, 255, 255, 0.14);
+  --bg-backdrop: linear-gradient(160deg, #dbe4f0 0%, #c3d0e2 100%);
+  --bg-surface: #eef2f7;
+  --bg-subtle: #e4eaf2;
+  --text-main: #1a2230;
+  --text-muted: #647087;
+  --border-soft: #dde4ee;
+  --expense-red: #dc4c4c;
+  --income-teal: #1c9a8b;
+  --shadow-card: 0 6px 18px rgba(15, 23, 42, 0.06);
+  --shadow-shell: 0 24px 60px rgba(15, 23, 42, 0.24);
   --radius-lg: 20px;
   --radius-md: 14px;
   --radius-sm: 10px;
@@ -92,7 +92,7 @@ button {
 .spinner {
   width: 34px;
   height: 34px;
-  border: 3px solid #e5d8f3;
+  border: 3px solid #d5dfec;
   border-top-color: var(--purple-main);
   border-radius: 50%;
   animation: spin 0.8s linear infinite;
@@ -287,7 +287,7 @@ button {
 }
 
 .mode-banner-btn {
-  background: #7b1fa2;
+  background: var(--purple-main);
   color: #ffffff;
   font-size: 0.72rem;
   font-weight: 600;
@@ -358,7 +358,7 @@ button {
   justify-content: center;
   text-align: center;
   gap: 2px;
-  background: #ffffff;
+  background: var(--bg-surface);
 }
 
 .donut-label {
@@ -547,8 +547,8 @@ button {
   border-radius: 999px;
   font-size: 0.76rem;
   font-weight: 600;
-  background: #f3e8fa;
-  color: var(--purple-dark);
+  background: #e1eaf5;
+  color: var(--purple-main);
 }
 
 .chip-btn.primary {
@@ -707,8 +707,8 @@ button {
   font-weight: 700;
   padding: 2px 6px;
   border-radius: 999px;
-  background: #efe6fa;
-  color: var(--purple-dark);
+  background: #e1eaf5;
+  color: var(--purple-main);
   text-transform: uppercase;
 }
 
