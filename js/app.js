@@ -1,11 +1,11 @@
-import { renderIcon, CATEGORY_ICON_OPTIONS } from "./icons.js?v=3";
+import { renderIcon, CATEGORY_ICON_OPTIONS } from "./icons.js?v=4";
 import {
   dataService,
   getSupabaseConfig,
   saveLocalSupabaseConfig,
   clearLocalSupabaseConfig,
   resetDemoDatabase
-} from "./data-service.js?v=3";
+} from "./data-service.js?v=4";
 
 const MONTHS_ES = [
   "Enero", "Febrero", "Marzo", "Abril", "Mayo", "Junio",
@@ -1137,8 +1137,33 @@ function openGastoModal({ preselectedCategoryId = null, existing = null } = {}) 
   const showVehicleInitially =
     isVehicleCat(activeCatId) || Boolean(existing?.id_vehiculo);
 
+  const getSortedComercios = (catId) => {
+    const catCounts = new Map();
+    const globalCounts = new Map();
+    for (const g of state.data.gastos) {
+      if (!g.id_comercio) continue;
+      const comId = Number(g.id_comercio);
+      globalCounts.set(comId, (globalCounts.get(comId) || 0) + 1);
+      const sub = subMap.get(Number(g.id_subcategoria));
+      if (sub && Number(sub.id_categoria) === Number(catId)) {
+        catCounts.set(comId, (catCounts.get(comId) || 0) + 1);
+      }
+    }
+    return [...state.data.comercios].sort((a, b) => {
+      const aCat = catCounts.get(Number(a.id_comercio)) || 0;
+      const bCat = catCounts.get(Number(b.id_comercio)) || 0;
+      if (bCat !== aCat) return bCat - aCat;
+      const aGlob = globalCounts.get(Number(a.id_comercio)) || 0;
+      const bGlob = globalCounts.get(Number(b.id_comercio)) || 0;
+      if (bGlob !== aGlob) return bGlob - aGlob;
+      return a.nombre.localeCompare(b.nombre);
+    });
+  };
+
   const renderFormBody = () => {
     const subs = state.data.subcategorias.filter((s) => Number(s.id_categoria) === Number(activeCatId));
+    const sortedComercios = getSortedComercios(activeCatId);
+    const selectedComId = existing?.id_comercio ? String(existing.id_comercio) : "";
     return `
       <form id="gasto-form">
         <div class="form-group">
@@ -1203,13 +1228,22 @@ function openGastoModal({ preselectedCategoryId = null, existing = null } = {}) 
 
         <div class="form-group">
           <label class="form-label" for="gasto-comercio">Comercio (opcional)</label>
+          <div id="comercio-quick-chips" style="display:flex; flex-wrap:wrap; gap:6px; margin-bottom:${sortedComercios.length ? "8px" : "0"};">
+            ${sortedComercios
+              .slice(0, 4)
+              .map(
+                (c) =>
+                  `<button type="button" class="filter-pill ${selectedComId === String(c.id_comercio) ? "active" : ""}" data-quick-com="${c.id_comercio}">${escapeHtml(c.nombre)}</button>`
+              )
+              .join("")}
+          </div>
           <div style="display:flex; gap:8px; align-items:center;">
             <select id="gasto-comercio" class="form-select" style="flex:1;">
               <option value="">— Ninguno —</option>
-              ${state.data.comercios
+              ${sortedComercios
                 .map(
                   (c) =>
-                    `<option value="${c.id_comercio}" ${existing && Number(existing.id_comercio) === Number(c.id_comercio) ? "selected" : ""}>${escapeHtml(c.nombre)}</option>`
+                    `<option value="${c.id_comercio}" ${selectedComId === String(c.id_comercio) ? "selected" : ""}>${escapeHtml(c.nombre)}</option>`
                 )
                 .join("")}
             </select>
@@ -1222,14 +1256,17 @@ function openGastoModal({ preselectedCategoryId = null, existing = null } = {}) 
             <div class="form-group" style="margin-bottom:8px;">
               <input id="inline-com-nombre" type="text" class="form-input" placeholder="Nombre del comercio (ej. Mercadona, Amazon)" />
             </div>
-            <div class="form-row-2" style="margin-bottom:8px;">
-              <select id="inline-com-tipo" class="form-select">
-                <option value="Físico">Físico</option>
-                <option value="Internet">Internet</option>
-                <option value="Domiciliado">Domiciliado</option>
-              </select>
-              <input id="inline-com-ciudad" type="text" class="form-input" placeholder="Ciudad (opcional)" />
-            </div>
+            <details style="margin-bottom:8px;">
+              <summary class="helper-note" style="cursor:pointer; margin:0;">Opciones (tipo y ciudad)</summary>
+              <div class="form-row-2" style="margin-top:6px;">
+                <select id="inline-com-tipo" class="form-select">
+                  <option value="Físico">Físico</option>
+                  <option value="Internet">Internet</option>
+                  <option value="Domiciliado">Domiciliado</option>
+                </select>
+                <input id="inline-com-ciudad" type="text" class="form-input" placeholder="Ciudad (opcional)" />
+              </div>
+            </details>
             <div style="display:flex; gap:8px;">
               <button type="button" class="chip-btn primary" id="btn-save-inline-comercio" style="flex:1; justify-content:center; padding:8px;">Guardar comercio</button>
               <button type="button" class="chip-btn" id="btn-cancel-inline-comercio" style="padding:8px 12px;">Cancelar</button>
@@ -1285,8 +1322,42 @@ function openGastoModal({ preselectedCategoryId = null, existing = null } = {}) 
     const vehGroup = document.getElementById("gasto-vehiculo-group");
     const vehSelect = document.getElementById("gasto-vehiculo");
     const comSelect = document.getElementById("gasto-comercio");
+    const chipsContainer = document.getElementById("comercio-quick-chips");
     const inlineBox = document.getElementById("inline-comercio-box");
     const inlineNameInput = document.getElementById("inline-com-nombre");
+
+    const syncQuickChipsUI = () => {
+      const currentVal = comSelect.value;
+      chipsContainer.querySelectorAll("[data-quick-com]").forEach((btn) => {
+        btn.classList.toggle("active", btn.dataset.quickCom === currentVal);
+      });
+    };
+
+    const renderComercioOptionsAndChips = (catId, preserveSelectedValue = comSelect.value) => {
+      const sorted = getSortedComercios(catId);
+      comSelect.innerHTML = `<option value="">— Ninguno —</option>${sorted
+        .map((c) => `<option value="${c.id_comercio}">${escapeHtml(c.nombre)}</option>`)
+        .join("")}`;
+      comSelect.value = preserveSelectedValue || "";
+      chipsContainer.style.marginBottom = sorted.length ? "8px" : "0";
+      chipsContainer.innerHTML = sorted
+        .slice(0, 4)
+        .map(
+          (c) =>
+            `<button type="button" class="filter-pill ${comSelect.value === String(c.id_comercio) ? "active" : ""}" data-quick-com="${c.id_comercio}">${escapeHtml(c.nombre)}</button>`
+        )
+        .join("");
+    };
+
+    chipsContainer.addEventListener("click", (e) => {
+      const chip = e.target.closest("[data-quick-com]");
+      if (!chip) return;
+      const targetId = chip.dataset.quickCom;
+      comSelect.value = comSelect.value === targetId ? "" : targetId;
+      syncQuickChipsUI();
+    });
+
+    comSelect.addEventListener("change", syncQuickChipsUI);
 
     catSelect.addEventListener("change", () => {
       activeCatId = Number(catSelect.value);
@@ -1294,6 +1365,8 @@ function openGastoModal({ preselectedCategoryId = null, existing = null } = {}) 
       subSelect.innerHTML = subs.length
         ? subs.map((s) => `<option value="${s.id_subcategoria}">${escapeHtml(s.nombre)}</option>`).join("")
         : `<option value="">Crea primero una subcategoría en Fijos</option>`;
+
+      renderComercioOptionsAndChips(activeCatId);
 
       const shouldShowVeh = isVehicleCat(activeCatId);
       vehGroup.style.display = shouldShowVeh ? "block" : "none";
@@ -1312,7 +1385,7 @@ function openGastoModal({ preselectedCategoryId = null, existing = null } = {}) 
       inlineBox.style.display = "none";
     });
 
-    document.getElementById("btn-save-inline-comercio")?.addEventListener("click", async () => {
+    const saveInlineComercio = async () => {
       const nombre = inlineNameInput.value.trim();
       if (!nombre) {
         showToast("Escribe el nombre del comercio", "error");
@@ -1329,11 +1402,7 @@ function openGastoModal({ preselectedCategoryId = null, existing = null } = {}) 
         });
         if (created) {
           state.data.comercios.push(created);
-          state.data.comercios.sort((a, b) => a.nombre.localeCompare(b.nombre));
-          comSelect.innerHTML = `<option value="">— Ninguno —</option>${state.data.comercios
-            .map((c) => `<option value="${c.id_comercio}">${escapeHtml(c.nombre)}</option>`)
-            .join("")}`;
-          comSelect.value = String(created.id_comercio);
+          renderComercioOptionsAndChips(activeCatId, String(created.id_comercio));
         }
         inlineNameInput.value = "";
         document.getElementById("inline-com-ciudad").value = "";
@@ -1343,6 +1412,14 @@ function openGastoModal({ preselectedCategoryId = null, existing = null } = {}) 
         showToast(err.message || "No se pudo guardar el comercio", "error");
       } finally {
         saveBtn.disabled = false;
+      }
+    };
+
+    document.getElementById("btn-save-inline-comercio")?.addEventListener("click", saveInlineComercio);
+    inlineNameInput.addEventListener("keydown", (e) => {
+      if (e.key === "Enter") {
+        e.preventDefault();
+        saveInlineComercio();
       }
     });
 
