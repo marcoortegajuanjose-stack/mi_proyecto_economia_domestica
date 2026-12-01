@@ -1,11 +1,21 @@
-import { renderIcon, CATEGORY_ICON_OPTIONS } from "./icons.js?v=15";
+import { renderIcon, CATEGORY_ICON_OPTIONS } from "./icons.js?v=16";
 import {
   dataService,
   getSupabaseConfig,
   saveLocalSupabaseConfig,
   clearLocalSupabaseConfig,
   resetDemoDatabase
-} from "./data-service.js?v=15";
+} from "./data-service.js?v=16";
+
+let deferredInstallPrompt = null;
+window.addEventListener("beforeinstallprompt", (e) => {
+  e.preventDefault();
+  deferredInstallPrompt = e;
+});
+
+if ("serviceWorker" in navigator) {
+  navigator.serviceWorker.register("./sw.js").catch(() => {});
+}
 
 const MONTHS_ES = [
   "Enero", "Febrero", "Marzo", "Abril", "Mayo", "Junio",
@@ -2465,6 +2475,24 @@ function openUserSettingsModal() {
       </div>
 
       <div class="divider"></div>
+      <div class="form-group">
+        <div class="form-label">App móvil y compartir</div>
+        ${
+          deferredInstallPrompt
+            ? `<button type="button" class="btn-primary" id="btn-install-pwa" style="margin-bottom:8px;">
+                Instalar app en este dispositivo
+              </button>`
+            : ""
+        }
+        <button type="button" class="btn-secondary" id="btn-share-app">
+          Compartir enlace de la app
+        </button>
+        <p class="helper-note">
+          Para tener icono directo sin barra de navegador: en Chrome toca <strong>Instalar aplicación</strong> y en iPhone toca <strong>Compartir → Añadir a pantalla de inicio</strong>.
+        </p>
+      </div>
+
+      <div class="divider"></div>
       <div class="form-group" style="margin-bottom:0;">
         <div class="form-label">Accesos rápidos</div>
         <button type="button" class="btn-secondary" id="btn-go-catalogs" style="margin-bottom:8px;">
@@ -2494,6 +2522,37 @@ function openUserSettingsModal() {
       });
       document.getElementById("btn-export-all")?.addEventListener("click", () => {
         exportTransactionsExcel(false);
+      });
+
+      document.getElementById("btn-install-pwa")?.addEventListener("click", async () => {
+        if (!deferredInstallPrompt) return;
+        deferredInstallPrompt.prompt();
+        const choice = await deferredInstallPrompt.userChoice;
+        if (choice?.outcome === "accepted") {
+          showToast("¡App instalada!", "success");
+          deferredInstallPrompt = null;
+          closeModal();
+        }
+      });
+
+      document.getElementById("btn-share-app")?.addEventListener("click", async () => {
+        const shareUrl = window.location.origin + window.location.pathname;
+        try {
+          if (navigator.share) {
+            await navigator.share({
+              title: "Mi Economía Doméstica",
+              text: "Controla tus gastos e ingresos domésticos desde el móvil",
+              url: shareUrl
+            });
+          } else if (navigator.clipboard) {
+            await navigator.clipboard.writeText(shareUrl);
+            showToast("Enlace copiado al portapapeles", "success");
+          } else {
+            prompt("Copia este enlace para compartir:", shareUrl);
+          }
+        } catch {
+          // Usuario canceló el diálogo de compartir
+        }
       });
 
       document.getElementById("btn-go-catalogs")?.addEventListener("click", () => {
