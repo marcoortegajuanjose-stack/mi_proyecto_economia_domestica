@@ -1,11 +1,11 @@
-import { renderIcon, CATEGORY_ICON_OPTIONS } from "./icons.js?v=6";
+import { renderIcon, CATEGORY_ICON_OPTIONS } from "./icons.js?v=7";
 import {
   dataService,
   getSupabaseConfig,
   saveLocalSupabaseConfig,
   clearLocalSupabaseConfig,
   resetDemoDatabase
-} from "./data-service.js?v=6";
+} from "./data-service.js?v=7";
 
 const MONTHS_ES = [
   "Enero", "Febrero", "Marzo", "Abril", "Mayo", "Junio",
@@ -1539,7 +1539,7 @@ function openGastoModal({ preselectedCategoryId = null, existing = null } = {}) 
     });
 
     document.getElementById("btn-view-cat-tx")?.addEventListener("click", () => {
-      state.txCategoryFilter = Number(preselectedCategoryId);
+      state.txCategoryFilter = Number(activeCatId);
       state.txFilter = "gastos";
       state.tab = "transactions";
       closeModal();
@@ -1586,6 +1586,22 @@ function openGastoModal({ preselectedCategoryId = null, existing = null } = {}) 
 }
 
 function openIngresoModal(existing = null) {
+  const fuenteCounts = new Map();
+  for (const i of state.data.ingresos) {
+    const fId = Number(i.id_fuente);
+    fuenteCounts.set(fId, (fuenteCounts.get(fId) || 0) + 1);
+  }
+  const getSortedFuentes = () =>
+    [...state.data.fuentes_ingreso].sort((a, b) => {
+      const diff = (fuenteCounts.get(Number(b.id_fuente)) || 0) - (fuenteCounts.get(Number(a.id_fuente)) || 0);
+      return diff !== 0 ? diff : a.nombre.localeCompare(b.nombre);
+    });
+
+  const sortedFuentes = getSortedFuentes();
+  const initialFuenteId = existing?.id_fuente
+    ? String(existing.id_fuente)
+    : String(sortedFuentes[0]?.id_fuente || "");
+
   const html = `
     <form id="ingreso-form">
       <div class="form-group">
@@ -1593,46 +1609,77 @@ function openIngresoModal(existing = null) {
         <input id="ing-importe" type="number" step="0.01" min="0.01" class="form-input amount-input" placeholder="0.00" value="${existing ? existing.importe : ""}" required autofocus />
       </div>
 
-      <div class="form-row-2">
-        <div class="form-group">
-          <label class="form-label" for="ing-fuente">Fuente de ingreso</label>
-          <select id="ing-fuente" class="form-select" required>
-            ${state.data.fuentes_ingreso
+      <div class="form-group">
+        <label class="form-label" for="ing-fuente">Fuente de ingreso</label>
+        <div id="fuente-quick-chips" style="display:flex; flex-wrap:wrap; gap:6px; margin-bottom:${sortedFuentes.length ? "8px" : "0"};">
+          ${sortedFuentes
+            .slice(0, 4)
+            .map(
+              (f) =>
+                `<button type="button" class="filter-pill ${initialFuenteId === String(f.id_fuente) ? "active" : ""}" data-quick-fuente="${f.id_fuente}">${escapeHtml(f.nombre)}</button>`
+            )
+            .join("")}
+        </div>
+        <div style="display:flex; gap:8px; align-items:center;">
+          <select id="ing-fuente" class="form-select" style="flex:1;" required>
+            ${sortedFuentes
               .map(
                 (f) =>
-                  `<option value="${f.id_fuente}" ${existing && existing.id_fuente === f.id_fuente ? "selected" : ""}>${escapeHtml(f.nombre)}</option>`
+                  `<option value="${f.id_fuente}" ${initialFuenteId === String(f.id_fuente) ? "selected" : ""}>${escapeHtml(f.nombre)}</option>`
               )
               .join("")}
           </select>
+          <button type="button" class="chip-btn primary" id="btn-toggle-inline-fuente" title="Añadir fuente rápida" style="height:40px; padding:0 12px; border-radius:10px;">
+            ${renderIcon("plus", 16)}
+          </button>
         </div>
+
+        <div id="inline-fuente-box" class="card" style="display:none; margin-top:8px; margin-bottom:0; padding:10px; background:var(--bg-subtle); box-shadow:none;">
+          <div class="form-group" style="margin-bottom:8px;">
+            <input id="inline-fuente-nombre" type="text" class="form-input" placeholder="Nombre (ej. Nómina, Clases, Regalo)" />
+          </div>
+          <div style="display:flex; gap:8px;">
+            <button type="button" class="chip-btn primary" id="btn-save-inline-fuente" style="flex:1; justify-content:center; padding:8px;">Guardar fuente</button>
+            <button type="button" class="chip-btn" id="btn-cancel-inline-fuente" style="padding:8px 12px;">Cancelar</button>
+          </div>
+        </div>
+      </div>
+
+      <div class="form-row-2">
         <div class="form-group">
           <label class="form-label" for="ing-metodo">Cuenta / Método</label>
           <select id="ing-metodo" class="form-select" required>
             ${state.data.metodos_pago
               .map(
                 (m) =>
-                  `<option value="${m.id_metodo}" ${existing && existing.id_metodo === m.id_metodo ? "selected" : ""}>${escapeHtml(m.nombre)}</option>`
+                  `<option value="${m.id_metodo}" ${
+                    existing
+                      ? Number(existing.id_metodo) === Number(m.id_metodo)
+                        ? "selected"
+                        : ""
+                      : Number(state.selectedMetodoId) === Number(m.id_metodo)
+                      ? "selected"
+                      : ""
+                  }>${escapeHtml(m.nombre)}</option>`
               )
               .join("")}
           </select>
         </div>
-      </div>
-
-      <div class="form-row-2">
         <div class="form-group">
           <label class="form-label" for="ing-fecha">Fecha</label>
           <input id="ing-fecha" type="date" class="form-input" value="${existing ? existing.fecha : todayISO()}" required />
         </div>
-        <div class="form-group">
-          <label class="form-label" for="ing-descripcion">Descripción</label>
-          <input id="ing-descripcion" type="text" class="form-input" placeholder="Ej. Nómina" value="${escapeHtml(existing?.descripcion || "")}" />
-        </div>
+      </div>
+
+      <div class="form-group">
+        <label class="form-label" for="ing-descripcion">Descripción / Nota</label>
+        <input id="ing-descripcion" type="text" class="form-input" placeholder="Ej. Nómina mensual" value="${escapeHtml(existing?.descripcion || "")}" />
       </div>
 
       <div class="form-group">
         <label class="checkbox-row">
           <input id="ing-fijo" type="checkbox" ${existing ? (existing.es_ingreso_fijo ? "checked" : "") : "checked"} />
-          <span>Es un ingreso fijo mensual</span>
+          <span>Marcar como ingreso fijo mensual</span>
         </label>
       </div>
 
@@ -1641,10 +1688,101 @@ function openIngresoModal(existing = null) {
       <button type="submit" class="btn-primary" id="btn-save-ingreso">
         ${existing ? "Actualizar ingreso" : "Guardar ingreso"}
       </button>
+
+      ${
+        !existing
+          ? `<button type="button" class="btn-secondary" id="btn-view-ingresos-tx" style="margin-top:8px;">
+              Ver movimientos de ingresos
+            </button>`
+          : ""
+      }
     </form>
   `;
 
   openModal(existing ? "Editar ingreso" : "Nuevo ingreso", html, () => {
+    const fuenteSelect = document.getElementById("ing-fuente");
+    const fuenteChips = document.getElementById("fuente-quick-chips");
+    const inlineBox = document.getElementById("inline-fuente-box");
+    const inlineInput = document.getElementById("inline-fuente-nombre");
+
+    const syncFuenteChips = () => {
+      const val = fuenteSelect.value;
+      fuenteChips.querySelectorAll("[data-quick-fuente]").forEach((btn) => {
+        btn.classList.toggle("active", btn.dataset.quickFuente === val);
+      });
+    };
+
+    fuenteChips.addEventListener("click", (e) => {
+      const chip = e.target.closest("[data-quick-fuente]");
+      if (!chip) return;
+      fuenteSelect.value = chip.dataset.quickFuente;
+      syncFuenteChips();
+    });
+
+    fuenteSelect.addEventListener("change", syncFuenteChips);
+
+    document.getElementById("btn-toggle-inline-fuente")?.addEventListener("click", () => {
+      const isOpen = inlineBox.style.display !== "none";
+      inlineBox.style.display = isOpen ? "none" : "block";
+      if (!isOpen) inlineInput.focus();
+    });
+
+    document.getElementById("btn-cancel-inline-fuente")?.addEventListener("click", () => {
+      inlineBox.style.display = "none";
+    });
+
+    const saveInlineFuente = async () => {
+      const nombre = inlineInput.value.trim();
+      if (!nombre) {
+        showToast("Escribe el nombre de la fuente", "error");
+        inlineInput.focus();
+        return;
+      }
+      const saveBtn = document.getElementById("btn-save-inline-fuente");
+      saveBtn.disabled = true;
+      try {
+        const created = await dataService.saveRecord("fuentes_ingreso", "id_fuente", { nombre });
+        if (created) {
+          state.data.fuentes_ingreso.push(created);
+          const sorted = getSortedFuentes();
+          fuenteSelect.innerHTML = sorted
+            .map((f) => `<option value="${f.id_fuente}">${escapeHtml(f.nombre)}</option>`)
+            .join("");
+          fuenteSelect.value = String(created.id_fuente);
+          fuenteChips.innerHTML = sorted
+            .slice(0, 4)
+            .map(
+              (f) =>
+                `<button type="button" class="filter-pill ${fuenteSelect.value === String(f.id_fuente) ? "active" : ""}" data-quick-fuente="${f.id_fuente}">${escapeHtml(f.nombre)}</button>`
+            )
+            .join("");
+        }
+        inlineInput.value = "";
+        inlineBox.style.display = "none";
+        showToast("Fuente añadida y seleccionada", "success");
+      } catch (err) {
+        showToast(err.message || "No se pudo guardar la fuente", "error");
+      } finally {
+        saveBtn.disabled = false;
+      }
+    };
+
+    document.getElementById("btn-save-inline-fuente")?.addEventListener("click", saveInlineFuente);
+    inlineInput.addEventListener("keydown", (e) => {
+      if (e.key === "Enter") {
+        e.preventDefault();
+        saveInlineFuente();
+      }
+    });
+
+    document.getElementById("btn-view-ingresos-tx")?.addEventListener("click", () => {
+      state.txCategoryFilter = null;
+      state.txFilter = "ingresos";
+      state.tab = "transactions";
+      closeModal();
+      render();
+    });
+
     document.getElementById("ingreso-form").addEventListener("submit", async (e) => {
       e.preventDefault();
       const btn = document.getElementById("btn-save-ingreso");
@@ -1652,7 +1790,7 @@ function openIngresoModal(existing = null) {
       try {
         const payload = {
           importe: Number(document.getElementById("ing-importe").value),
-          id_fuente: Number(document.getElementById("ing-fuente").value),
+          id_fuente: Number(fuenteSelect.value),
           id_metodo: Number(document.getElementById("ing-metodo").value),
           fecha: document.getElementById("ing-fecha").value,
           descripcion: document.getElementById("ing-descripcion").value.trim() || null,
@@ -1683,7 +1821,7 @@ function openMoreCategoriesModal() {
 
   const listHtml = state.data.categorias
     .map((c) => {
-      const total = statsMap.get(c.id_categoria)?.total || 0;
+      const total = statsMap.get(Number(c.id_categoria))?.total || 0;
       return `
         <button type="button" class="tx-item" data-pick-cat="${c.id_categoria}" style="width:100%; text-align:left;">
           <span class="tx-icon" style="background:${escapeHtml(c.color_hex)};">${renderIcon(c.icono, 18)}</span>
