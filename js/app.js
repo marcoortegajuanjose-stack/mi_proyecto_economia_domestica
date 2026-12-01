@@ -1,11 +1,11 @@
-import { renderIcon, CATEGORY_ICON_OPTIONS } from "./icons.js?v=14";
+import { renderIcon, CATEGORY_ICON_OPTIONS } from "./icons.js?v=15";
 import {
   dataService,
   getSupabaseConfig,
   saveLocalSupabaseConfig,
   clearLocalSupabaseConfig,
   resetDemoDatabase
-} from "./data-service.js?v=14";
+} from "./data-service.js?v=15";
 
 const MONTHS_ES = [
   "Enero", "Febrero", "Marzo", "Abril", "Mayo", "Junio",
@@ -2307,16 +2307,7 @@ function openSupabaseConfigModal() {
  * ENLACE DE EVENTOS DE CABECERA, NAVEGACIÓN Y PESTAÑAS
  * ============================================================================ */
 
-function csvEscape(val) {
-  const s = String(val ?? "");
-  return /[;"\n\r]/.test(s) ? `"${s.replaceAll('"', '""')}"` : s;
-}
-
-function formatCsvAmount(num) {
-  return Number(num || 0).toFixed(2).replace(".", ",");
-}
-
-function exportTransactionsCsv(onlyCurrentPeriod = true) {
+function buildExportRows(onlyCurrentPeriod = true) {
   const { catMap, subMap, metMap, fueMap, comMap, vehMap } = buildLookupMaps();
   const { gastos: periodGastos, ingresos: periodIngresos } = getMonthRecords();
   const gastos = onlyCurrentPeriod ? periodGastos : filterByMetodo(state.data.gastos);
@@ -2338,7 +2329,7 @@ function exportTransactionsCsv(onlyCurrentPeriod = true) {
       g.id_comercio ? comMap.get(Number(g.id_comercio))?.nombre || "" : "",
       g.id_vehiculo ? vehMap.get(Number(g.id_vehiculo))?.alias || "" : "",
       g.es_gasto_fijo ? "Sí" : "No",
-      formatCsvAmount(-Number(g.importe || 0)),
+      -Number(g.importe || 0),
       g.descripcion || ""
     ]);
   }
@@ -2353,29 +2344,86 @@ function exportTransactionsCsv(onlyCurrentPeriod = true) {
       "",
       "",
       i.es_ingreso_fijo ? "Sí" : "No",
-      formatCsvAmount(Number(i.importe || 0)),
+      Number(i.importe || 0),
       i.descripcion || ""
     ]);
   }
 
+  // Ordenar por fecha descendente manteniendo la cabecera arriba
+  const header = rows[0];
+  const body = rows.slice(1).sort((a, b) => String(b[1]).localeCompare(String(a[1])));
+  return [header, ...body];
+}
+
+async function exportTransactionsExcel(onlyCurrentPeriod = true) {
+  const rows = buildExportRows(onlyCurrentPeriod);
   if (rows.length === 1) {
     showToast("No hay movimientos para exportar en este rango", "error");
     return;
   }
 
-  const csvContent = "\uFEFF" + rows.map((r) => r.map(csvEscape).join(";")).join("\r\n");
-  const blob = new Blob([csvContent], { type: "text/csv;charset=utf-8;" });
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement("a");
-  a.href = url;
-  a.download = onlyCurrentPeriod
-    ? `economia_${getPeriodPrefix() || "total"}.csv`
-    : "economia_todo_el_historial.csv";
-  document.body.appendChild(a);
-  a.click();
-  a.remove();
-  URL.revokeObjectURL(url);
-  showToast("Archivo CSV descargado", "success");
+  const fileBase = onlyCurrentPeriod
+    ? `economia_${getPeriodPrefix() || "total"}`
+    : "economia_todo_el_historial";
+
+  try {
+    const XLSX = await import("https://cdn.jsdelivr.net/npm/xlsx@0.18.5/+esm");
+    const wb = XLSX.utils.book_new();
+
+    const wsMov = XLSX.utils.aoa_to_sheet(rows);
+    wsMov["!cols"] = [
+      { wch: 10 },
+      { wch: 12 },
+      { wch: 22 },
+      { wch: 26 },
+      { wch: 22 },
+      { wch: 18 },
+      { wch: 16 },
+      { wch: 8 },
+      { wch: 12 },
+      { wch: 28 }
+    ];
+    XLSX.utils.book_append_sheet(wb, wsMov, "Movimientos");
+
+    if (state.data.resumenMensual.length > 0) {
+      const resumenRows = [
+        ["Mes", "Ingresos", "Gastos", "Ahorro neto", "% Ahorro"],
+        ...state.data.resumenMensual.map((r) => [
+          r.mes,
+          Number(r.ingresos || 0),
+          Number(r.gastos || 0),
+          Number(r.ahorro_neto || 0),
+          r.porcentaje_ahorro != null ? Number(r.porcentaje_ahorro) : ""
+        ])
+      ];
+      const wsRes = XLSX.utils.aoa_to_sheet(resumenRows);
+      wsRes["!cols"] = [{ wch: 12 }, { wch: 14 }, { wch: 14 }, { wch: 14 }, { wch: 12 }];
+      XLSX.utils.book_append_sheet(wb, wsRes, "Resumen Mensual");
+    }
+
+    XLSX.writeFile(wb, `${fileBase}.xlsx`);
+    showToast("Archivo Excel (.xlsx) descargado", "success");
+  } catch (err) {
+    console.warn("Fallback a CSV por error cargando XLSX:", err);
+    const escape = (val) => {
+      const s = String(val ?? "");
+      return /[;"\n\r]/.test(s) ? `"${s.replaceAll('"', '""')}"` : s;
+    };
+    const csvLines = rows.map((r) =>
+      r.map((cell, idx) => (idx === 8 && typeof cell === "number" ? cell.toFixed(2).replace(".", ",") : escape(cell))).join(";")
+    );
+    const csvContent = "\uFEFFsep=;\r\n" + csvLines.join("\r\n");
+    const blob = new Blob([csvContent], { type: "text/csv;charset=utf-8;" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `${fileBase}.csv`;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    URL.revokeObjectURL(url);
+    showToast("Archivo CSV descargado", "success");
+  }
 }
 
 function openUserSettingsModal() {
@@ -2407,12 +2455,12 @@ function openUserSettingsModal() {
 
       <div class="divider"></div>
       <div class="form-group">
-        <div class="form-label">Exportar datos (Excel / Google Sheets)</div>
+        <div class="form-label">Exportar a Excel (.xlsx)</div>
         <button type="button" class="btn-primary" id="btn-export-period" style="margin-bottom:8px;">
-          Descargar CSV · ${escapeHtml(getPeriodLabel())}
+          Descargar Excel · ${escapeHtml(getPeriodLabel())}
         </button>
         <button type="button" class="btn-secondary" id="btn-export-all">
-          Descargar CSV · Todo el historial
+          Descargar Excel · Todo el historial
         </button>
       </div>
 
@@ -2442,10 +2490,10 @@ function openUserSettingsModal() {
       });
 
       document.getElementById("btn-export-period")?.addEventListener("click", () => {
-        exportTransactionsCsv(true);
+        exportTransactionsExcel(true);
       });
       document.getElementById("btn-export-all")?.addEventListener("click", () => {
-        exportTransactionsCsv(false);
+        exportTransactionsExcel(false);
       });
 
       document.getElementById("btn-go-catalogs")?.addEventListener("click", () => {
