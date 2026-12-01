@@ -1,11 +1,11 @@
-import { renderIcon, CATEGORY_ICON_OPTIONS } from "./icons.js?v=4";
+import { renderIcon, CATEGORY_ICON_OPTIONS } from "./icons.js?v=5";
 import {
   dataService,
   getSupabaseConfig,
   saveLocalSupabaseConfig,
   clearLocalSupabaseConfig,
   resetDemoDatabase
-} from "./data-service.js?v=4";
+} from "./data-service.js?v=5";
 
 const MONTHS_ES = [
   "Enero", "Febrero", "Marzo", "Abril", "Mayo", "Junio",
@@ -690,7 +690,7 @@ function renderAccountsTab() {
         `
         )
         .join("")
-    : `<div class="empty-state">No has registrado vehículos propios todavía.</div>`;
+    : `<div class="empty-state">No has registrado vehículos todavía.</div>`;
 
   return `
     <div class="section-header">
@@ -708,7 +708,7 @@ function renderAccountsTab() {
 
     <div class="divider"></div>
     <div class="section-header">
-      <h2 class="section-title">Vehículos propios</h2>
+      <h2 class="section-title">Vehículos</h2>
       <button class="chip-btn" id="btn-add-vehiculo">${renderIcon("plus", 14)} Añadir</button>
     </div>
     <div class="tx-list">${vehiculosHtml}</div>
@@ -1275,16 +1275,46 @@ function openGastoModal({ preselectedCategoryId = null, existing = null } = {}) 
         </div>
 
         <div id="gasto-vehiculo-group" class="form-group" style="display:${showVehicleInitially ? "block" : "none"};">
-          <label class="form-label" for="gasto-vehiculo">Vehículo (opcional)</label>
-          <select id="gasto-vehiculo" class="form-select">
-            <option value="">— Ninguno —</option>
+          <label class="form-label" for="gasto-vehiculo">Vehículo al que va el gasto</label>
+          <div id="vehiculo-quick-chips" style="display:flex; flex-wrap:wrap; gap:6px; margin-bottom:${state.data.vehiculos.length ? "8px" : "0"};">
             ${state.data.vehiculos
               .map(
                 (v) =>
-                  `<option value="${v.id_vehiculo}" ${existing && Number(existing.id_vehiculo) === Number(v.id_vehiculo) ? "selected" : ""}>${escapeHtml(v.alias)}</option>`
+                  `<button type="button" class="filter-pill ${existing && Number(existing.id_vehiculo) === Number(v.id_vehiculo) ? "active" : ""}" data-quick-veh="${v.id_vehiculo}">${escapeHtml(v.alias)}</button>`
               )
               .join("")}
-          </select>
+          </div>
+          <div style="display:flex; gap:8px; align-items:center;">
+            <select id="gasto-vehiculo" class="form-select" style="flex:1;">
+              <option value="">— Ninguno —</option>
+              ${state.data.vehiculos
+                .map(
+                  (v) =>
+                    `<option value="${v.id_vehiculo}" ${existing && Number(existing.id_vehiculo) === Number(v.id_vehiculo) ? "selected" : ""}>${escapeHtml(v.alias)}</option>`
+                )
+                .join("")}
+            </select>
+            <button type="button" class="chip-btn primary" id="btn-toggle-inline-vehiculo" title="Añadir vehículo rápido" style="height:40px; padding:0 12px; border-radius:10px;">
+              ${renderIcon("plus", 16)}
+            </button>
+          </div>
+
+          <div id="inline-vehiculo-box" class="card" style="display:none; margin-top:8px; margin-bottom:0; padding:10px; background:var(--bg-subtle); box-shadow:none;">
+            <div class="form-group" style="margin-bottom:8px;">
+              <input id="inline-veh-alias" type="text" class="form-input" placeholder="Alias del vehículo (ej. Seat Ibiza, Moto)" />
+            </div>
+            <details style="margin-bottom:8px;">
+              <summary class="helper-note" style="cursor:pointer; margin:0;">Opciones (modelo y matrícula)</summary>
+              <div class="form-row-2" style="margin-top:6px;">
+                <input id="inline-veh-modelo" type="text" class="form-input" placeholder="Modelo (opcional)" />
+                <input id="inline-veh-matricula" type="text" class="form-input" placeholder="Matrícula (opcional)" />
+              </div>
+            </details>
+            <div style="display:flex; gap:8px;">
+              <button type="button" class="chip-btn primary" id="btn-save-inline-vehiculo" style="flex:1; justify-content:center; padding:8px;">Guardar vehículo</button>
+              <button type="button" class="chip-btn" id="btn-cancel-inline-vehiculo" style="padding:8px 12px;">Cancelar</button>
+            </div>
+          </div>
         </div>
 
         <div class="form-group">
@@ -1321,10 +1351,94 @@ function openGastoModal({ preselectedCategoryId = null, existing = null } = {}) 
     const subSelect = document.getElementById("gasto-subcategoria");
     const vehGroup = document.getElementById("gasto-vehiculo-group");
     const vehSelect = document.getElementById("gasto-vehiculo");
+    const vehChipsContainer = document.getElementById("vehiculo-quick-chips");
+    const inlineVehBox = document.getElementById("inline-vehiculo-box");
+    const inlineVehAliasInput = document.getElementById("inline-veh-alias");
     const comSelect = document.getElementById("gasto-comercio");
     const chipsContainer = document.getElementById("comercio-quick-chips");
     const inlineBox = document.getElementById("inline-comercio-box");
     const inlineNameInput = document.getElementById("inline-com-nombre");
+
+    const syncVehChipsUI = () => {
+      const currentVal = vehSelect.value;
+      vehChipsContainer.querySelectorAll("[data-quick-veh]").forEach((btn) => {
+        btn.classList.toggle("active", btn.dataset.quickVeh === currentVal);
+      });
+    };
+
+    const renderVehiculoOptionsAndChips = (preserveSelectedValue = vehSelect.value) => {
+      const sorted = [...state.data.vehiculos].sort((a, b) => a.alias.localeCompare(b.alias));
+      vehSelect.innerHTML = `<option value="">— Ninguno —</option>${sorted
+        .map((v) => `<option value="${v.id_vehiculo}">${escapeHtml(v.alias)}</option>`)
+        .join("")}`;
+      vehSelect.value = preserveSelectedValue || "";
+      vehChipsContainer.style.marginBottom = sorted.length ? "8px" : "0";
+      vehChipsContainer.innerHTML = sorted
+        .map(
+          (v) =>
+            `<button type="button" class="filter-pill ${vehSelect.value === String(v.id_vehiculo) ? "active" : ""}" data-quick-veh="${v.id_vehiculo}">${escapeHtml(v.alias)}</button>`
+        )
+        .join("");
+    };
+
+    vehChipsContainer.addEventListener("click", (e) => {
+      const chip = e.target.closest("[data-quick-veh]");
+      if (!chip) return;
+      const targetId = chip.dataset.quickVeh;
+      vehSelect.value = vehSelect.value === targetId ? "" : targetId;
+      syncVehChipsUI();
+    });
+
+    vehSelect.addEventListener("change", syncVehChipsUI);
+
+    document.getElementById("btn-toggle-inline-vehiculo")?.addEventListener("click", () => {
+      const isOpen = inlineVehBox.style.display !== "none";
+      inlineVehBox.style.display = isOpen ? "none" : "block";
+      if (!isOpen) inlineVehAliasInput.focus();
+    });
+
+    document.getElementById("btn-cancel-inline-vehiculo")?.addEventListener("click", () => {
+      inlineVehBox.style.display = "none";
+    });
+
+    const saveInlineVehiculo = async () => {
+      const alias = inlineVehAliasInput.value.trim();
+      if (!alias) {
+        showToast("Escribe el alias del vehículo", "error");
+        inlineVehAliasInput.focus();
+        return;
+      }
+      const saveBtn = document.getElementById("btn-save-inline-vehiculo");
+      saveBtn.disabled = true;
+      try {
+        const created = await dataService.saveRecord("vehiculos", "id_vehiculo", {
+          alias,
+          modelo: document.getElementById("inline-veh-modelo").value.trim() || null,
+          matricula: document.getElementById("inline-veh-matricula").value.trim() || null
+        });
+        if (created) {
+          state.data.vehiculos.push(created);
+          renderVehiculoOptionsAndChips(String(created.id_vehiculo));
+        }
+        inlineVehAliasInput.value = "";
+        document.getElementById("inline-veh-modelo").value = "";
+        document.getElementById("inline-veh-matricula").value = "";
+        inlineVehBox.style.display = "none";
+        showToast("Vehículo añadido y seleccionado", "success");
+      } catch (err) {
+        showToast(err.message || "No se pudo guardar el vehículo", "error");
+      } finally {
+        saveBtn.disabled = false;
+      }
+    };
+
+    document.getElementById("btn-save-inline-vehiculo")?.addEventListener("click", saveInlineVehiculo);
+    inlineVehAliasInput.addEventListener("keydown", (e) => {
+      if (e.key === "Enter") {
+        e.preventDefault();
+        saveInlineVehiculo();
+      }
+    });
 
     const syncQuickChipsUI = () => {
       const currentVal = comSelect.value;
@@ -1372,6 +1486,7 @@ function openGastoModal({ preselectedCategoryId = null, existing = null } = {}) 
       vehGroup.style.display = shouldShowVeh ? "block" : "none";
       if (!shouldShowVeh) {
         vehSelect.value = "";
+        syncVehChipsUI();
       }
     });
 
