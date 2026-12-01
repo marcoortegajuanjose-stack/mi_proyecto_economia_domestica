@@ -1,11 +1,11 @@
-import { renderIcon, CATEGORY_ICON_OPTIONS } from "./icons.js?v=13";
+import { renderIcon, CATEGORY_ICON_OPTIONS } from "./icons.js?v=14";
 import {
   dataService,
   getSupabaseConfig,
   saveLocalSupabaseConfig,
   clearLocalSupabaseConfig,
   resetDemoDatabase
-} from "./data-service.js?v=13";
+} from "./data-service.js?v=14";
 
 const MONTHS_ES = [
   "Enero", "Febrero", "Marzo", "Abril", "Mayo", "Junio",
@@ -2309,7 +2309,11 @@ function openSupabaseConfigModal() {
 
 function csvEscape(val) {
   const s = String(val ?? "");
-  return /[",\n\r]/.test(s) ? `"${s.replaceAll('"', '""')}"` : s;
+  return /[;"\n\r]/.test(s) ? `"${s.replaceAll('"', '""')}"` : s;
+}
+
+function formatCsvAmount(num) {
+  return Number(num || 0).toFixed(2).replace(".", ",");
 }
 
 function exportTransactionsCsv(onlyCurrentPeriod = true) {
@@ -2319,7 +2323,7 @@ function exportTransactionsCsv(onlyCurrentPeriod = true) {
   const ingresos = onlyCurrentPeriod ? periodIngresos : filterByMetodo(state.data.ingresos);
 
   const rows = [
-    ["Tipo", "Fecha", "Categoria / Fuente", "Subcategoria", "Metodo de pago", "Lugar", "Vehiculo", "Fijo", "Importe", "Descripcion"]
+    ["Tipo", "Fecha", "Categoría / Fuente", "Subcategoría", "Método de pago", "Lugar", "Vehículo", "Fijo", "Importe", "Descripción"]
   ];
 
   for (const g of gastos) {
@@ -2334,7 +2338,7 @@ function exportTransactionsCsv(onlyCurrentPeriod = true) {
       g.id_comercio ? comMap.get(Number(g.id_comercio))?.nombre || "" : "",
       g.id_vehiculo ? vehMap.get(Number(g.id_vehiculo))?.alias || "" : "",
       g.es_gasto_fijo ? "Sí" : "No",
-      -Number(g.importe || 0),
+      formatCsvAmount(-Number(g.importe || 0)),
       g.descripcion || ""
     ]);
   }
@@ -2349,7 +2353,7 @@ function exportTransactionsCsv(onlyCurrentPeriod = true) {
       "",
       "",
       i.es_ingreso_fijo ? "Sí" : "No",
-      Number(i.importe || 0),
+      formatCsvAmount(Number(i.importe || 0)),
       i.descripcion || ""
     ]);
   }
@@ -2359,7 +2363,7 @@ function exportTransactionsCsv(onlyCurrentPeriod = true) {
     return;
   }
 
-  const csvContent = "\uFEFF" + rows.map((r) => r.map(csvEscape).join(",")).join("\r\n");
+  const csvContent = "\uFEFF" + rows.map((r) => r.map(csvEscape).join(";")).join("\r\n");
   const blob = new Blob([csvContent], { type: "text/csv;charset=utf-8;" });
   const url = URL.createObjectURL(blob);
   const a = document.createElement("a");
