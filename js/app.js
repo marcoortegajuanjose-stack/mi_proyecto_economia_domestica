@@ -1,11 +1,11 @@
-import { renderIcon, CATEGORY_ICON_OPTIONS } from "./icons.js?v=10";
+import { renderIcon, CATEGORY_ICON_OPTIONS } from "./icons.js?v=11";
 import {
   dataService,
   getSupabaseConfig,
   saveLocalSupabaseConfig,
   clearLocalSupabaseConfig,
   resetDemoDatabase
-} from "./data-service.js?v=10";
+} from "./data-service.js?v=11";
 
 const MONTHS_ES = [
   "Enero", "Febrero", "Marzo", "Abril", "Mayo", "Junio",
@@ -242,22 +242,21 @@ async function boot() {
           render();
         }
       });
-      if (dataService.mode === "demo" || dataService.user) {
-        if (state.passwordRecovery) {
-          state.loading = false;
-          render();
-        } else if (dataService.mode === "demo" || dataService.user) {
-          await refreshData();
-        } else {
-          state.loading = false;
-          render();
-        }
-      } catch (err) {
-        state.loading = false;
-        showToast(`Error iniciando aplicación: ${err.message}`, "error");
-        render();
-      }
+    if (state.passwordRecovery) {
+      state.loading = false;
+      render();
+    } else if (dataService.mode === "demo" || dataService.user) {
+      await refreshData();
+    } else {
+      state.loading = false;
+      render();
     }
+  } catch (err) {
+    state.loading = false;
+    showToast(`Error iniciando aplicación: ${err.message}`, "error");
+    render();
+  }
+}
 
 /* ============================================================================
  * RENDER PRINCIPAL
@@ -431,10 +430,6 @@ function renderAuthScreen() {
     </header>
 
     <main class="main-content" style="padding: 22px 18px;">
-      <div class="auth-tabs">
-        <button type="button" class="auth-tab ${!isSignUp ? "active" : ""}" id="tab-signin">Iniciar sesión</button>
-        <button type="button" class="auth-tab ${isSignUp ? "active" : ""}" id="tab-signup">Crear cuenta</button>
-      </div>
       ${isForgot
             ? `
             <h2 class="section-title" style="margin-bottom:8px;">Recuperar contraseña</h2>
@@ -460,19 +455,6 @@ function renderAuthScreen() {
               <button type="button" class="auth-tab ${isSignUp ? "active" : ""}" id="tab-signup">Crear cuenta</button>
             </div>
 
-      <form id="auth-form">
-        <div class="form-group">
-          <label class="form-label" for="auth-email">Correo electrónico</label>
-          <input id="auth-email" type="email" class="form-input" placeholder="tu@correo.com" required />
-        </div>
-        <div class="form-group">
-          <label class="form-label" for="auth-password">Contraseña</label>
-          <input id="auth-password" type="password" class="form-input" placeholder="Mínimo 6 caracteres" minlength="6" required />
-        </div>
-        <button type="submit" class="btn-primary" id="auth-submit-btn">
-          ${isSignUp ? "Registrarse" : "Entrar a mi cuenta"}
-        </button>
-      </form>
             <form id="auth-form">
               <div class="form-group">
                 <label class="form-label" for="auth-email">Correo electrónico</label>
@@ -2227,10 +2209,9 @@ function openProfileModal() {
       </div>
     </div>
     ${isSupabase
-            ? `<button type="button" class="btn-primary" id="btn-sign-out" style="margin-bottom:8px;">Cerrar sesión</button>`
-              ? `<button type="button" class="btn-secondary" id="btn-change-pass" style="margin-bottom:8px;">Cambiar contraseña</button>
+            ? `<button type="button" class="btn-secondary" id="btn-change-pass" style="margin-bottom:8px;">Cambiar contraseña</button>
            <button type="button" class="btn-primary" id="btn-sign-out" style="margin-bottom:8px;">Cerrar sesión</button>`
-              : `<button type="button" class="btn-primary" id="btn-open-sb-from-profile" style="margin-bottom:8px;">Conectar a Supabase</button>
+            : `<button type="button" class="btn-primary" id="btn-open-sb-from-profile" style="margin-bottom:8px;">Conectar a Supabase</button>
            <button type="button" class="btn-secondary" id="btn-reset-demo">Reiniciar datos de ejemplo</button>`
     }`,
           () => {
