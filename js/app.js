@@ -1,11 +1,11 @@
-import { renderIcon, CATEGORY_ICON_OPTIONS } from "./icons.js?v=16";
+import { renderIcon, CATEGORY_ICON_OPTIONS } from "./icons.js?v=17";
 import {
   dataService,
   getSupabaseConfig,
   saveLocalSupabaseConfig,
   clearLocalSupabaseConfig,
   resetDemoDatabase
-} from "./data-service.js?v=16";
+} from "./data-service.js?v=17";
 
 let deferredInstallPrompt = null;
 window.addEventListener("beforeinstallprompt", (e) => {
@@ -2222,9 +2222,9 @@ function openProfileModal() {
   openModal(
     "Tu cuenta",
     `<div class="card" style="box-shadow:none; background:var(--bg-subtle);">
-      <div style="font-size:0.82rem; color:var(--text-muted);">Modo actual</div>
+      <div style="font-size:0.82rem; color:var(--text-muted);">Estado</div>
       <div style="font-size:0.95rem; font-weight:700; margin-top:2px;">
-        ${isSupabase ? "Sincronizado en la nube"}
+        ${isSupabase ? "Sincronizado en la nube" : "Modo Demo Local"}
       </div>
       <div style="font-size:0.82rem; margin-top:6px;">
         Usuario: <strong>${escapeHtml(dataService.user?.email || "Invitado")}</strong>
