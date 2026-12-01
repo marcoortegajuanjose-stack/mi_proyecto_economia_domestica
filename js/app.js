@@ -1,11 +1,11 @@
-import { renderIcon, CATEGORY_ICON_OPTIONS } from "./icons.js?v=5";
+import { renderIcon, CATEGORY_ICON_OPTIONS } from "./icons.js?v=6";
 import {
   dataService,
   getSupabaseConfig,
   saveLocalSupabaseConfig,
   clearLocalSupabaseConfig,
   resetDemoDatabase
-} from "./data-service.js?v=5";
+} from "./data-service.js?v=6";
 
 const MONTHS_ES = [
   "Enero", "Febrero", "Marzo", "Abril", "Mayo", "Junio",
@@ -669,7 +669,7 @@ function renderAccountsTab() {
         `
         )
         .join("")
-    : `<div class="empty-state">No has añadido comercios aún (opcional al registrar gastos).</div>`;
+    : `<div class="empty-state">No has añadido lugares aún (opcional al registrar gastos).</div>`;
 
   const vehiculosHtml = state.data.vehiculos.length
     ? state.data.vehiculos
@@ -701,7 +701,7 @@ function renderAccountsTab() {
 
     <div class="divider"></div>
     <div class="section-header">
-      <h2 class="section-title">Comercios y lugares</h2>
+      <h2 class="section-title">Lugares y establecimientos</h2>
       <button class="chip-btn" id="btn-add-comercio">${renderIcon("plus", 14)} Añadir</button>
     </div>
     <div class="tx-list">${comerciosHtml}</div>
@@ -865,7 +865,7 @@ function renderTransactionsTab() {
 
     <div class="search-box">
       ${renderIcon("search", 16)}
-      <input id="tx-search-input" type="search" placeholder="Buscar por comercio, nota, subcategoría..." value="${escapeHtml(state.txSearch)}" />
+      <input id="tx-search-input" type="search" placeholder="Buscar por lugar, nota, subcategoría..." value="${escapeHtml(state.txSearch)}" />
     </div>
 
     <div class="tx-list">${listHtml}</div>
@@ -1227,7 +1227,7 @@ function openGastoModal({ preselectedCategoryId = null, existing = null } = {}) 
         </div>
 
         <div class="form-group">
-          <label class="form-label" for="gasto-comercio">Comercio (opcional)</label>
+          <label class="form-label" for="gasto-comercio">Lugar / establecimiento (opcional)</label>
           <div id="comercio-quick-chips" style="display:flex; flex-wrap:wrap; gap:6px; margin-bottom:${sortedComercios.length ? "8px" : "0"};">
             ${sortedComercios
               .slice(0, 4)
@@ -1247,14 +1247,14 @@ function openGastoModal({ preselectedCategoryId = null, existing = null } = {}) 
                 )
                 .join("")}
             </select>
-            <button type="button" class="chip-btn primary" id="btn-toggle-inline-comercio" title="Crear comercio rápido" style="height:40px; padding:0 12px; border-radius:10px;">
+            <button type="button" class="chip-btn primary" id="btn-toggle-inline-comercio" title="Añadir lugar rápido" style="height:40px; padding:0 12px; border-radius:10px;">
               ${renderIcon("plus", 16)}
             </button>
           </div>
 
           <div id="inline-comercio-box" class="card" style="display:none; margin-top:8px; margin-bottom:0; padding:10px; background:var(--bg-subtle); box-shadow:none;">
             <div class="form-group" style="margin-bottom:8px;">
-              <input id="inline-com-nombre" type="text" class="form-input" placeholder="Nombre del comercio (ej. Mercadona, Amazon)" />
+              <input id="inline-com-nombre" type="text" class="form-input" placeholder="Nombre (ej. Mercadona, Taller, Cafetería)" />
             </div>
             <details style="margin-bottom:8px;">
               <summary class="helper-note" style="cursor:pointer; margin:0;">Opciones (tipo y ciudad)</summary>
@@ -1268,7 +1268,7 @@ function openGastoModal({ preselectedCategoryId = null, existing = null } = {}) 
               </div>
             </details>
             <div style="display:flex; gap:8px;">
-              <button type="button" class="chip-btn primary" id="btn-save-inline-comercio" style="flex:1; justify-content:center; padding:8px;">Guardar comercio</button>
+              <button type="button" class="chip-btn primary" id="btn-save-inline-comercio" style="flex:1; justify-content:center; padding:8px;">Guardar lugar</button>
               <button type="button" class="chip-btn" id="btn-cancel-inline-comercio" style="padding:8px 12px;">Cancelar</button>
             </div>
           </div>
@@ -1503,7 +1503,7 @@ function openGastoModal({ preselectedCategoryId = null, existing = null } = {}) 
     const saveInlineComercio = async () => {
       const nombre = inlineNameInput.value.trim();
       if (!nombre) {
-        showToast("Escribe el nombre del comercio", "error");
+        showToast("Escribe el nombre del lugar", "error");
         inlineNameInput.focus();
         return;
       }
@@ -1522,9 +1522,9 @@ function openGastoModal({ preselectedCategoryId = null, existing = null } = {}) 
         inlineNameInput.value = "";
         document.getElementById("inline-com-ciudad").value = "";
         inlineBox.style.display = "none";
-        showToast("Comercio añadido y seleccionado", "success");
+        showToast("Lugar añadido y seleccionado", "success");
       } catch (err) {
-        showToast(err.message || "No se pudo guardar el comercio", "error");
+        showToast(err.message || "No se pudo guardar el lugar", "error");
       } finally {
         saveBtn.disabled = false;
       }
@@ -1786,11 +1786,11 @@ function openSimpleNameModal(title, table, idKey, placeholder, extraPayload = {}
 
 function openComercioModal() {
   openModal(
-    "Nuevo comercio o lugar",
+    "Nuevo lugar o establecimiento",
     `<form id="comercio-form">
       <div class="form-group">
         <label class="form-label" for="com-nombre">Nombre</label>
-        <input id="com-nombre" class="form-input" placeholder="Ej. Lidl, Amazon, Iberdrola" required />
+        <input id="com-nombre" class="form-input" placeholder="Ej. Mercadona, Taller, Cafetería, Amazon" required />
       </div>
       <div class="form-row-2">
         <div class="form-group">
@@ -1806,7 +1806,7 @@ function openComercioModal() {
           <input id="com-ciudad" class="form-input" placeholder="Ej. Valencia" />
         </div>
       </div>
-      <button type="submit" class="btn-primary">Guardar comercio</button>
+      <button type="submit" class="btn-primary">Guardar lugar</button>
     </form>`,
     () => {
       document.getElementById("comercio-form").addEventListener("submit", async (e) => {
@@ -1818,7 +1818,7 @@ function openComercioModal() {
             ciudad: document.getElementById("com-ciudad").value.trim() || null
           });
           closeModal();
-          showToast("Comercio añadido", "success");
+          showToast("Lugar añadido", "success");
           await refreshData();
         } catch (err) {
           showToast(err.message, "error");
