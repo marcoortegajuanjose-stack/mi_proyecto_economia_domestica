@@ -26,7 +26,7 @@ function buildSeedDemoDb() {
       { id_categoria: 5, user_id: null, nombre: "Salud y Bienestar", icono: "heart-pulse", color_hex: "#7ED321" },
       { id_categoria: 6, user_id: null, nombre: "Compras y Ropa", icono: "shopping-bag", color_hex: "#9B51E0" },
       { id_categoria: 7, user_id: null, nombre: "Vehículos", icono: "car", color_hex: "#D0021B" },
-      { id_categoria: 8, user_id: null, nombre: "Transporte", icono: "bus", color_hex: "#EAB308" },
+      { id_categoria: 8, user_id: null, nombre: "Transporte", icono: "bus", color_hex: "#7B241C" },
       { id_categoria: 9, user_id: null, nombre: "Vivienda y Fijos", icono: "home", color_hex: "#8B572A" },
       { id_categoria: 10, user_id: null, nombre: "Regalos y Otros", icono: "gift", color_hex: "#FF6F61" }
     ],
@@ -510,9 +510,11 @@ function normalizeGlobalCategories(list) {
     if (c.nombre === "Vehículo Propio") return { ...c, nombre: "Vehículos" };
     if (
       c.nombre === "Transporte" &&
-      ["#50E3C2", "#0891B2", "#EA580C", "#FACC15", "#F8E08E"].includes(c.color_hex?.toUpperCase())
+      ["#50E3C2", "#0891B2", "#EA580C", "#EAB308", "#FACC15", "#F8E08E"].includes(
+        c.color_hex?.toUpperCase()
+      )
     ) {
-      return { ...c, color_hex: "#EAB308" };
+      return { ...c, color_hex: "#7B241C" };
     }
     return c;
   });

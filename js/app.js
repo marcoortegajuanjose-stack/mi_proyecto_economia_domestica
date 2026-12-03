@@ -1,11 +1,11 @@
-import { renderIcon, CATEGORY_ICON_OPTIONS } from "./icons.js?v=28";
+import { renderIcon, CATEGORY_ICON_OPTIONS } from "./icons.js?v=29";
 import {
   dataService,
   getSupabaseConfig,
   saveLocalSupabaseConfig,
   clearLocalSupabaseConfig,
   resetDemoDatabase
-} from "./data-service.js?v=28";
+} from "./data-service.js?v=29";
 
 let deferredInstallPrompt = null;
 window.addEventListener("beforeinstallprompt", (e) => {
@@ -714,25 +714,9 @@ function renderCategoryTile(cat, stats) {
   const spent = stats?.total || 0;
   const count = stats?.count || 0;
   const isActive = spent > 0;
-  const hexUpper = String(cat.color_hex || "").toUpperCase();
-  const isYellowAccent =
-    (cat.user_id === null && cat.nombre === "Transporte") ||
-    hexUpper === "#EAB308" ||
-    hexUpper === "#FACC15" ||
-    hexUpper === "#F8E08E";
-
-  let bgStyle;
-  let amountColorStyle = isActive ? `color:${escapeHtml(cat.color_hex)}` : "";
-  if (isYellowAccent) {
-    bgStyle = isActive
-      ? "background: #FEF9C3; color: #374151; border: 2px solid #FACC15; box-shadow: 0 4px 12px rgba(234, 179, 8, 0.22);"
-      : "background: #FEFCE8; color: #4B5563; border: 1.5px solid #FACC15;";
-    if (isActive) amountColorStyle = "color: #CA8A04;";
-  } else {
-    bgStyle = isActive
-      ? `background: ${escapeHtml(cat.color_hex)};`
-      : `background: ${hexToRgba(cat.color_hex, 0.12)}; color: ${escapeHtml(cat.color_hex)}; border-color: ${hexToRgba(cat.color_hex, 0.22)};`;
-  }
+  const bgStyle = isActive
+    ? `background: ${escapeHtml(cat.color_hex)};`
+    : `background: ${hexToRgba(cat.color_hex, 0.12)}; color: ${escapeHtml(cat.color_hex)}; border-color: ${hexToRgba(cat.color_hex, 0.22)};`;
 
   return `
     <button type="button" class="cat-tile ${isActive ? "active" : "inactive"}" data-cat-id="${cat.id_categoria}">
@@ -741,7 +725,7 @@ function renderCategoryTile(cat, stats) {
       <span class="cat-circle ${isActive ? "active" : "inactive"}" style="${bgStyle}">
         ${renderIcon(cat.icono, 22)}
       </span>
-      <span class="cat-amount" style="${amountColorStyle}">
+      <span class="cat-amount" style="${isActive ? `color:${escapeHtml(cat.color_hex)}` : ""}">
         ${formatMoneyCompact(spent)}
       </span>
     </button>

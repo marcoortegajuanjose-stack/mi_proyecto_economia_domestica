@@ -169,7 +169,7 @@ INSERT INTO categorias (user_id, nombre, icono, color_hex) VALUES
 (NULL, 'Salud y Bienestar', 'heart-pulse',   '#7ED321'), -- Verde
 (NULL, 'Compras y Ropa',    'shopping-bag',  '#9B51E0'), -- Morado
 (NULL, 'Vehículos',         'car',           '#D0021B'), -- Rojo
-(NULL, 'Transporte',        'bus',           '#EAB308'), -- Amarillo fuerte
+(NULL, 'Transporte',        'bus',           '#7B241C'), -- Marrón granate
 (NULL, 'Vivienda y Fijos',  'home',          '#8B572A'), -- Marrón
 (NULL, 'Regalos y Otros',   'gift',          '#FF6F61'); -- Coral
 
