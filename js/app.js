@@ -1,11 +1,11 @@
-import { renderIcon, CATEGORY_ICON_OPTIONS } from "./icons.js?v=24";
+import { renderIcon, CATEGORY_ICON_OPTIONS } from "./icons.js?v=25";
 import {
   dataService,
   getSupabaseConfig,
   saveLocalSupabaseConfig,
   clearLocalSupabaseConfig,
   resetDemoDatabase
-} from "./data-service.js?v=24";
+} from "./data-service.js?v=25";
 
 let deferredInstallPrompt = null;
 window.addEventListener("beforeinstallprompt", (e) => {
@@ -397,20 +397,18 @@ function render() {
     }
 
     <main class="main-content" id="main-content">
-      ${
-        state.tab !== "categories"
-          ? `<div class="back-bar">
+      ${state.tab !== "categories"
+      ? `<div class="back-bar">
               <button type="button" class="back-btn" id="btn-go-back">
                 ${renderIcon("arrow-left", 15)}
-                <span>Volver${
-                  state.tabHistory.length
-                    ? ` a ${escapeHtml(TAB_LABELS[state.tabHistory[state.tabHistory.length - 1].tab] || "Categorías")}`
-                    : " a Categorías"
-                }</span>
+                <span>Volver${state.tabHistory.length
+        ? ` a ${escapeHtml(TAB_LABELS[state.tabHistory[state.tabHistory.length - 1].tab] || "Categorías")}`
+        : " a Categorías"
+      }</span>
               </button>
             </div>`
-          : ""
-      }
+      : ""
+    }
       ${renderActiveTab()}
     </main>
 
@@ -716,9 +714,21 @@ function renderCategoryTile(cat, stats) {
   const spent = stats?.total || 0;
   const count = stats?.count || 0;
   const isActive = spent > 0;
-  const bgStyle = isActive
-    ? `background: ${escapeHtml(cat.color_hex)};`
-    : `background: ${hexToRgba(cat.color_hex, 0.12)}; color: ${escapeHtml(cat.color_hex)}; border-color: ${hexToRgba(cat.color_hex, 0.22)};`;
+  const hexUpper = String(cat.color_hex || "").toUpperCase();
+  const isYellowAccent = hexUpper === "#EAB308" || hexUpper === "#FACC15";
+
+  let bgStyle;
+  let amountColorStyle = isActive ? `color:${escapeHtml(cat.color_hex)}` : "";
+  if (isYellowAccent) {
+    bgStyle = isActive
+      ? "background: #FACC15; color: #1E293B; border: 2px solid #EAB308;"
+      : "background: #FEF9C3; color: #334155; border: 2px solid #EAB308;";
+    if (isActive) amountColorStyle = "color: #A16207;";
+  } else {
+    bgStyle = isActive
+      ? `background: ${escapeHtml(cat.color_hex)};`
+      : `background: ${hexToRgba(cat.color_hex, 0.12)}; color: ${escapeHtml(cat.color_hex)}; border-color: ${hexToRgba(cat.color_hex, 0.22)};`;
+  }
 
   return `
     <button type="button" class="cat-tile ${isActive ? "active" : "inactive"}" data-cat-id="${cat.id_categoria}">
@@ -727,7 +737,7 @@ function renderCategoryTile(cat, stats) {
       <span class="cat-circle ${isActive ? "active" : "inactive"}" style="${bgStyle}">
         ${renderIcon(cat.icono, 22)}
       </span>
-      <span class="cat-amount" style="${isActive ? `color:${escapeHtml(cat.color_hex)}` : ""}">
+      <span class="cat-amount" style="${amountColorStyle}">
         ${formatMoneyCompact(spent)}
       </span>
     </button>
@@ -853,13 +863,12 @@ function renderAccountsTab() {
               <span class="tx-meta">Ver mov. ›</span>
             </span>
           </button>
-          ${
-            isOwned
-              ? `<div class="tx-actions">
+          ${isOwned
+          ? `<div class="tx-actions">
                   <button class="icon-mini-btn danger" data-del-table="metodos_pago" data-del-key="id_metodo" data-del-id="${m.id_metodo}" title="Eliminar">${renderIcon("trash", 14)}</button>
                 </div>`
-              : ""
-          }
+          : ""
+        }
         </div>
       `;
     })
@@ -867,11 +876,11 @@ function renderAccountsTab() {
 
   const comerciosHtml = state.data.comercios.length
     ? state.data.comercios
-        .map((c) => {
-          const cId = Number(c.id_comercio);
-          const items = periodGastos.filter((g) => Number(g.id_comercio) === cId);
-          const spent = items.reduce((s, g) => s + Number(g.importe || 0), 0);
-          return `
+      .map((c) => {
+        const cId = Number(c.id_comercio);
+        const items = periodGastos.filter((g) => Number(g.id_comercio) === cId);
+        const spent = items.reduce((s, g) => s + Number(g.importe || 0), 0);
+        return `
             <div class="tx-item">
               <button type="button" data-open-entity-type="comercio" data-open-entity-id="${c.id_comercio}" data-open-entity-label="${escapeHtml(c.nombre)}" style="display:flex; align-items:center; gap:11px; flex:1; min-width:0; text-align:left;">
                 <span class="tx-icon" style="background: #4A90E2;">${renderIcon("store", 18)}</span>
@@ -889,17 +898,17 @@ function renderAccountsTab() {
               </div>
             </div>
           `;
-        })
-        .join("")
+      })
+      .join("")
     : `<div class="empty-state">No has añadido lugares aún (opcional al registrar gastos).</div>`;
 
   const vehiculosHtml = state.data.vehiculos.length
     ? state.data.vehiculos
-        .map((v) => {
-          const vId = Number(v.id_vehiculo);
-          const items = periodGastos.filter((g) => Number(g.id_vehiculo) === vId);
-          const spent = items.reduce((s, g) => s + Number(g.importe || 0), 0);
-          return `
+      .map((v) => {
+        const vId = Number(v.id_vehiculo);
+        const items = periodGastos.filter((g) => Number(g.id_vehiculo) === vId);
+        const spent = items.reduce((s, g) => s + Number(g.importe || 0), 0);
+        return `
             <div class="tx-item">
               <button type="button" data-open-entity-type="vehiculo" data-open-entity-id="${v.id_vehiculo}" data-open-entity-label="${escapeHtml(v.alias)}" style="display:flex; align-items:center; gap:11px; flex:1; min-width:0; text-align:left;">
                 <span class="tx-icon" style="background: #D0021B;">${renderIcon("car", 18)}</span>
@@ -917,8 +926,8 @@ function renderAccountsTab() {
               </div>
             </div>
           `;
-        })
-        .join("")
+      })
+      .join("")
     : `<div class="empty-state">No has registrado vehículos todavía.</div>`;
 
   return `
@@ -1055,8 +1064,8 @@ function renderTransactionsTab() {
 
   const listHtml = combined.length
     ? combined
-        .map(
-          (item) => `
+      .map(
+        (item) => `
           <div class="tx-item">
             <div class="tx-icon" style="background: ${escapeHtml(item.color)};">
               ${renderIcon(item.icon, 18)}
@@ -1079,8 +1088,8 @@ function renderTransactionsTab() {
             </div>
           </div>
         `
-        )
-        .join("")
+      )
+      .join("")
     : `<div class="empty-state">No hay movimientos para este filtro.</div>`;
 
   return `
@@ -1092,20 +1101,18 @@ function renderTransactionsTab() {
       </div>
     </div>
 
-    ${
-      ef
-        ? `<div class="mode-banner" style="border-radius:10px; margin-bottom:10px;">
+    ${ef
+      ? `<div class="mode-banner" style="border-radius:10px; margin-bottom:10px;">
             <span>
               <strong>${escapeHtml(filterTypePrefix[ef.type] || "Filtro")}:</strong> ${escapeHtml(ef.label)}
-              <span style="opacity:0.85;">(${combined.length} mov. · ${
-                includeIngresos
-                  ? `Balance ${formatMoneyCompact(filteredIngresosSum - filteredGastosSum)}`
-                  : `Total ${formatMoneyCompact(filteredGastosSum)}`
-              })</span>
+              <span style="opacity:0.85;">(${combined.length} mov. · ${includeIngresos
+        ? `Balance ${formatMoneyCompact(filteredIngresosSum - filteredGastosSum)}`
+        : `Total ${formatMoneyCompact(filteredGastosSum)}`
+      })</span>
             </span>
             <button type="button" class="mode-banner-btn" id="btn-clear-entity-filter">Ver todo</button>
           </div>`
-        : ""
+      : ""
     }
 
     <div class="auth-tabs" style="margin-bottom:10px;">
@@ -1119,16 +1126,16 @@ function renderTransactionsTab() {
 
     <div class="filter-row">
       ${[
-        ["all", "Todos"],
-        ["gastos", "Gastos"],
-        ["ingresos", "Ingresos"],
-        ["fijos", "Fijos"]
-      ]
-        .map(
-          ([k, lbl]) =>
-            `<button class="filter-pill ${state.txFilter === k ? "active" : ""}" data-tx-filter="${k}">${lbl}</button>`
-        )
-        .join("")}
+      ["all", "Todos"],
+      ["gastos", "Gastos"],
+      ["ingresos", "Ingresos"],
+      ["fijos", "Fijos"]
+    ]
+      .map(
+        ([k, lbl]) =>
+          `<button class="filter-pill ${state.txFilter === k ? "active" : ""}" data-tx-filter="${k}">${lbl}</button>`
+      )
+      .join("")}
     </div>
 
     <div class="search-box">
@@ -1170,14 +1177,14 @@ function renderCatalogsTab() {
     const prevFixedGastos =
       state.periodMode === "month"
         ? filterByMetodo(state.data.gastos).filter(
-            (g) => g.es_gasto_fijo && String(g.fecha).startsWith(prevMonth)
-          )
+          (g) => g.es_gasto_fijo && String(g.fecha).startsWith(prevMonth)
+        )
         : [];
     const prevFixedIngresos =
       state.periodMode === "month"
         ? filterByMetodo(state.data.ingresos).filter(
-            (i) => i.es_ingreso_fijo && String(i.fecha).startsWith(prevMonth)
-          )
+          (i) => i.es_ingreso_fijo && String(i.fecha).startsWith(prevMonth)
+        )
         : [];
     const canCopyPrev =
       state.periodMode === "month" && (prevFixedGastos.length > 0 || prevFixedIngresos.length > 0);
@@ -1185,10 +1192,10 @@ function renderCatalogsTab() {
     const fixedGastosHtml = fixedGastos.length
       ? `<div class="tx-list" style="margin-bottom:14px;">
           ${fixedGastos
-            .map((g) => {
-              const sub = subMap.get(Number(g.id_subcategoria));
-              const cat = sub ? catMap.get(Number(sub.id_categoria)) : null;
-              return `
+        .map((g) => {
+          const sub = subMap.get(Number(g.id_subcategoria));
+          const cat = sub ? catMap.get(Number(sub.id_categoria)) : null;
+          return `
                 <div class="tx-item">
                   <div class="tx-icon" style="background:${escapeHtml(cat?.color_hex || "#1e3a5f")};">
                     ${renderIcon(cat?.icono || "repeat", 17)}
@@ -1206,17 +1213,17 @@ function renderCatalogsTab() {
                   </div>
                 </div>
               `;
-            })
-            .join("")}
+        })
+        .join("")}
         </div>`
       : `<div class="card helper-note">Aún no tienes gastos fijos en ${escapeHtml(getPeriodLabel())}.</div>`;
 
     const fixedIngresosHtml = fixedIngresos.length
       ? `<div class="tx-list">
           ${fixedIngresos
-            .map((i) => {
-              const fuente = fueMap.get(Number(i.id_fuente));
-              return `
+        .map((i) => {
+          const fuente = fueMap.get(Number(i.id_fuente));
+          return `
                 <div class="tx-item">
                   <div class="tx-icon" style="background: var(--income-teal);">
                     ${renderIcon("trending-up", 17)}
@@ -1234,8 +1241,8 @@ function renderCatalogsTab() {
                   </div>
                 </div>
               `;
-            })
-            .join("")}
+        })
+        .join("")}
         </div>`
       : `<div class="card helper-note">Aún no tienes ingresos fijos en ${escapeHtml(getPeriodLabel())}.</div>`;
 
@@ -1262,12 +1269,11 @@ function renderCatalogsTab() {
         </div>
       </div>
 
-      ${
-        canCopyPrev
-          ? `<button type="button" class="btn-secondary" id="btn-copy-prev-fixed" style="margin-bottom:12px;">
+      ${canCopyPrev
+        ? `<button type="button" class="btn-secondary" id="btn-copy-prev-fixed" style="margin-bottom:12px;">
               Copiar fijos de ${escapeHtml(formatMonthLabel(prevMonth))} (${prevFixedGastos.length + prevFixedIngresos.length})
             </button>`
-          : ""
+        : ""
       }
 
       <div class="section-header">
@@ -1306,33 +1312,30 @@ function renderCatalogsTab() {
             </button>
             <div style="display:flex; gap:4px; flex-shrink:0;">
               <button class="chip-btn" data-add-sub-cat="${c.id_categoria}">${renderIcon("plus", 13)} Subcat.</button>
-              ${
-                isOwned
-                  ? `<button class="icon-mini-btn danger" data-del-table="categorias" data-del-key="id_categoria" data-del-id="${c.id_categoria}" title="Eliminar">${renderIcon("trash", 14)}</button>`
-                  : ""
-              }
+              ${isOwned
+          ? `<button class="icon-mini-btn danger" data-del-table="categorias" data-del-key="id_categoria" data-del-id="${c.id_categoria}" title="Eliminar">${renderIcon("trash", 14)}</button>`
+          : ""
+        }
             </div>
           </div>
-          ${
-            subs.length
-              ? `<div style="display:flex; flex-wrap:wrap; gap:6px; margin-top:10px;">
+          ${subs.length
+          ? `<div style="display:flex; flex-wrap:wrap; gap:6px; margin-top:10px;">
                   ${subs
-                    .map(
-                      (s) => `
+            .map(
+              (s) => `
                       <span class="filter-pill" style="display:inline-flex; align-items:center; gap:5px; font-size:0.72rem; padding:4px 9px;">
                         ${escapeHtml(s.nombre)}
-                        ${
-                          s.user_id !== null
-                            ? `<button type="button" data-del-table="subcategorias" data-del-key="id_subcategoria" data-del-id="${s.id_subcategoria}" style="color:#dc2626; font-weight:700;">×</button>`
-                            : ""
-                        }
+                        ${s.user_id !== null
+                  ? `<button type="button" data-del-table="subcategorias" data-del-key="id_subcategoria" data-del-id="${s.id_subcategoria}" style="color:#dc2626; font-weight:700;">×</button>`
+                  : ""
+                }
                       </span>
                     `
-                    )
-                    .join("")}
+            )
+            .join("")}
                 </div>`
-              : ""
-          }
+          : ""
+        }
         </div>
       `;
     })
@@ -1343,10 +1346,9 @@ function renderCatalogsTab() {
       (f) => `
       <span class="filter-pill" style="display:inline-flex; align-items:center; gap:6px;">
         ${escapeHtml(f.nombre)}
-        ${
-          f.user_id !== null
-            ? `<button type="button" data-del-table="fuentes_ingreso" data-del-key="id_fuente" data-del-id="${f.id_fuente}" style="color:#dc2626; font-weight:700;">×</button>`
-            : ""
+        ${f.user_id !== null
+          ? `<button type="button" data-del-table="fuentes_ingreso" data-del-key="id_fuente" data-del-id="${f.id_fuente}" style="color:#dc2626; font-weight:700;">×</button>`
+          : ""
         }
       </span>
     `
@@ -1542,14 +1544,14 @@ function openGastoModal({ preselectedCategoryId = null, existing = null, default
             <div style="display:flex; gap:6px; align-items:center;">
               <select id="gasto-subcategoria" class="form-select" style="flex:1; min-width:0;" required>
                 ${subs.length
-                  ? subs
-                      .map(
-                        (s) =>
-                          `<option value="${s.id_subcategoria}" ${existing && Number(existing.id_subcategoria) === Number(s.id_subcategoria) ? "selected" : ""}>${escapeHtml(s.nombre)}</option>`
-                      )
-                      .join("")
-                  : `<option value="">Sin subcategorías (pulsa +)</option>`
-                }
+        ? subs
+          .map(
+            (s) =>
+              `<option value="${s.id_subcategoria}" ${existing && Number(existing.id_subcategoria) === Number(s.id_subcategoria) ? "selected" : ""}>${escapeHtml(s.nombre)}</option>`
+          )
+          .join("")
+        : `<option value="">Sin subcategorías (pulsa +)</option>`
+      }
               </select>
               <button type="button" class="chip-btn primary" id="btn-toggle-inline-subcat" title="Crear subcategoría rápida" style="height:40px; padding:0 10px; border-radius:10px; flex-shrink:0;">
                 ${renderIcon("plus", 15)}
@@ -2257,11 +2259,10 @@ function openMoreCategoriesModal() {
             </span>
             <span class="tx-amount" style="color:${escapeHtml(c.color_hex)};">${formatMoneyCompact(total)}</span>
           </button>
-          ${
-            isOwned
-              ? `<button type="button" class="icon-mini-btn danger" data-del-more-cat="${c.id_categoria}" title="Eliminar categoría">${renderIcon("trash", 14)}</button>`
-              : ""
-          }
+          ${isOwned
+          ? `<button type="button" class="icon-mini-btn danger" data-del-more-cat="${c.id_categoria}" title="Eliminar categoría">${renderIcon("trash", 14)}</button>`
+          : ""
+        }
         </div>
       `;
     })

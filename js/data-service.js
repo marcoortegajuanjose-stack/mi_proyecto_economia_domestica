@@ -26,7 +26,7 @@ function buildSeedDemoDb() {
       { id_categoria: 5, user_id: null, nombre: "Salud y Bienestar", icono: "heart-pulse", color_hex: "#7ED321" },
       { id_categoria: 6, user_id: null, nombre: "Compras y Ropa", icono: "shopping-bag", color_hex: "#9B51E0" },
       { id_categoria: 7, user_id: null, nombre: "Vehículos", icono: "car", color_hex: "#D0021B" },
-      { id_categoria: 8, user_id: null, nombre: "Transporte", icono: "bus", color_hex: "#EA580C" },
+      { id_categoria: 8, user_id: null, nombre: "Transporte", icono: "bus", color_hex: "#EAB308" },
       { id_categoria: 9, user_id: null, nombre: "Vivienda y Fijos", icono: "home", color_hex: "#8B572A" },
       { id_categoria: 10, user_id: null, nombre: "Regalos y Otros", icono: "gift", color_hex: "#FF6F61" }
     ],
@@ -323,15 +323,15 @@ class DataService {
 
   onAuthChange(callback) {
     if (!this.supabase) return () => { };
-      const { data } = this.supabase.auth.onAuthStateChange((event, session) => {
-        this.user = session?.user || null;
-        callback(this.user, event);
-      });
-      return () => data.subscription.unsubscribe();
-    }
+    const { data } = this.supabase.auth.onAuthStateChange((event, session) => {
+      this.user = session?.user || null;
+      callback(this.user, event);
+    });
+    return () => data.subscription.unsubscribe();
+  }
 
   async resetPassword(email) {
-      if(!this.supabase) throw new Error("Supabase no está configurado.");
+    if (!this.supabase) throw new Error("Supabase no está configurado.");
     const redirectTo = `${window.location.origin}${window.location.pathname}`;
     const { error } = await this.supabase.auth.resetPasswordForEmail(email, { redirectTo });
     if (error) throw error;
@@ -430,11 +430,11 @@ class DataService {
     const categorias = (catRes.data || []).map((c) => {
       if (c.user_id !== null) return c;
       if (c.nombre === "Vehículo Propio") return { ...c, nombre: "Vehículos" };
-      if (c.nombre === "Transporte" && ["#50E3C2", "#0891B2"].includes(c.color_hex?.toUpperCase())) {
-        return { ...c, color_hex: "#EA580C" };
-      }
-      return c;
-    });
+        if (c.nombre === "Transporte" && ["#50E3C2", "#0891B2", "#EA580C"].includes(c.color_hex?.toUpperCase())) {
+          return { ...c, color_hex: "#EAB308" };
+        }
+        return c;
+      });
 
     return {
       categorias,
