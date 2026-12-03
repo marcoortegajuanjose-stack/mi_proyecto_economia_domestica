@@ -175,7 +175,7 @@ INSERT INTO categorias (user_id, nombre, icono, color_hex) VALUES
 
 INSERT INTO subcategorias (user_id, id_categoria, nombre) VALUES 
 -- Supermercado (1)
-(NULL, 1, 'Supermercado'), (NULL, 1, 'Panadería / Frutería / Carnicería'),
+(NULL, 1, 'Supermercado'), (NULL, 1, 'Panadería'), (NULL, 1, 'Frutería'), (NULL, 1, 'Carnicería'), (NULL, 1, 'Almacén'),
 -- Suministros (2)
 (NULL, 2, 'Luz'), (NULL, 2, 'Gas'), (NULL, 2, 'Agua'), (NULL, 2, 'Basuras'), (NULL, 2, 'Internet y Móvil'),
 -- Ocio (3)
