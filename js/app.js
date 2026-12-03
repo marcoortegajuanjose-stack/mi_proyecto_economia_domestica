@@ -1,11 +1,11 @@
-import { renderIcon, CATEGORY_ICON_OPTIONS } from "./icons.js?v=27";
+import { renderIcon, CATEGORY_ICON_OPTIONS } from "./icons.js?v=28";
 import {
   dataService,
   getSupabaseConfig,
   saveLocalSupabaseConfig,
   clearLocalSupabaseConfig,
   resetDemoDatabase
-} from "./data-service.js?v=27";
+} from "./data-service.js?v=28";
 
 let deferredInstallPrompt = null;
 window.addEventListener("beforeinstallprompt", (e) => {
@@ -725,9 +725,9 @@ function renderCategoryTile(cat, stats) {
   let amountColorStyle = isActive ? `color:${escapeHtml(cat.color_hex)}` : "";
   if (isYellowAccent) {
     bgStyle = isActive
-      ? "background: #F8E08E; color: #1E293B; border: 2px solid #EAB308;"
-      : "background: rgba(248, 224, 142, 0.72); color: #334155; border: 2px solid #EAB308;";
-    if (isActive) amountColorStyle = "color: #A16207;";
+      ? "background: #FEF9C3; color: #374151; border: 2px solid #FACC15; box-shadow: 0 4px 12px rgba(234, 179, 8, 0.22);"
+      : "background: #FEFCE8; color: #4B5563; border: 1.5px solid #FACC15;";
+    if (isActive) amountColorStyle = "color: #CA8A04;";
   } else {
     bgStyle = isActive
       ? `background: ${escapeHtml(cat.color_hex)};`

@@ -1,4 +1,4 @@
-const CACHE_NAME = "eco-domestica-v2";
+const CACHE_NAME = "eco-domestica-v3";
 
 self.addEventListener("install", () => {
   self.skipWaiting();
