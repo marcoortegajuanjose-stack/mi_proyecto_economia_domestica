@@ -1,11 +1,13 @@
-import { renderIcon, CATEGORY_ICON_OPTIONS } from "./icons.js?v=29";
+import { renderIcon, CATEGORY_ICON_OPTIONS } from "./icons.js?v=30";
 import {
   dataService,
   getSupabaseConfig,
   saveLocalSupabaseConfig,
   clearLocalSupabaseConfig,
   resetDemoDatabase
-} from "./data-service.js?v=29";
+} from "./data-service.js?v=30";
+
+const APP_VERSION = "v30";
 
 let deferredInstallPrompt = null;
 window.addEventListener("beforeinstallprompt", (e) => {
@@ -14,7 +16,16 @@ window.addEventListener("beforeinstallprompt", (e) => {
 });
 
 if ("serviceWorker" in navigator) {
-  navigator.serviceWorker.register("./sw.js", { updateViaCache: "none" }).catch(() => { });
+  let swRefreshing = false;
+  navigator.serviceWorker.addEventListener("controllerchange", () => {
+    if (swRefreshing) return;
+    swRefreshing = true;
+    window.location.reload();
+  });
+  navigator.serviceWorker
+    .register("./sw.js", { updateViaCache: "none" })
+    .then((reg) => reg.update().catch(() => {}))
+    .catch(() => {});
 }
 
 const MONTHS_ES = [
@@ -2769,14 +2780,28 @@ function openUserSettingsModal() {
           Gestionar cuentas, lugares y vehículos
         </button>
         ${!hasStaticConfig
-      ? `<button type="button" class="btn-secondary" id="btn-open-sb-dev">
+      ? `<button type="button" class="btn-secondary" id="btn-open-sb-dev" style="margin-bottom:8px;">
                 Configuración técnica (Supabase / Demo)
               </button>`
       : ""
     }
+        <button type="button" class="btn-secondary" id="btn-force-refresh">
+          Actualizar aplicación (${APP_VERSION})
+        </button>
       </div>
     `,
     () => {
+      document.getElementById("btn-force-refresh")?.addEventListener("click", async () => {
+        if ("caches" in window) {
+          const keys = await caches.keys().catch(() => []);
+          await Promise.all(keys.map((k) => caches.delete(k)));
+        }
+        if ("serviceWorker" in navigator) {
+          const regs = await navigator.serviceWorker.getRegistrations().catch(() => []);
+          await Promise.all(regs.map((r) => r.update().catch(() => {})));
+        }
+        window.location.reload();
+      });
       document.getElementById("pref-currency")?.addEventListener("change", (e) => {
         localStorage.setItem(LS_CURRENCY, e.target.value);
         showToast(`Moneda cambiada a ${e.target.value}`, "success");

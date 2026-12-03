@@ -1,4 +1,4 @@
-const CACHE_NAME = "eco-domestica-v4";
+const CACHE_NAME = "eco-domestica-v5";
 
 self.addEventListener("install", () => {
   self.skipWaiting();
@@ -17,14 +17,18 @@ self.addEventListener("fetch", (event) => {
   const url = new URL(event.request.url);
   if (url.origin !== self.location.origin) return;
 
-  const isDocument =
-    event.request.mode === "navigate" || url.pathname === "/" || url.pathname.endsWith("/index.html");
+  const isAppAsset =
+    event.request.mode === "navigate" ||
+    url.pathname === "/" ||
+    /\.(html|js|css|json)$/i.test(url.pathname);
 
   event.respondWith(
-    fetch(event.request, isDocument ? { cache: "no-store" } : undefined)
+    fetch(event.request, isAppAsset ? { cache: "no-store" } : undefined)
       .then((res) => {
-        const copy = res.clone();
-        caches.open(CACHE_NAME).then((cache) => cache.put(event.request, copy));
+        if (res.ok) {
+          const copy = res.clone();
+          caches.open(CACHE_NAME).then((cache) => cache.put(event.request, copy));
+        }
         return res;
       })
       .catch(() => caches.match(event.request))

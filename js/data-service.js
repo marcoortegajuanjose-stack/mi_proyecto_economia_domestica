@@ -508,14 +508,7 @@ function normalizeGlobalCategories(list) {
   return (list || []).map((c) => {
     if (c.user_id !== null) return c;
     if (c.nombre === "Vehículo Propio") return { ...c, nombre: "Vehículos" };
-    if (
-      c.nombre === "Transporte" &&
-      ["#50E3C2", "#0891B2", "#EA580C", "#EAB308", "#FACC15", "#F8E08E"].includes(
-        c.color_hex?.toUpperCase()
-      )
-    ) {
-      return { ...c, color_hex: "#7B241C" };
-    }
+    if (c.nombre === "Transporte") return { ...c, color_hex: "#7B241C" };
     return c;
   });
 }
