@@ -1,11 +1,11 @@
-import { renderIcon, CATEGORY_ICON_OPTIONS } from "./icons.js?v=23";
+import { renderIcon, CATEGORY_ICON_OPTIONS } from "./icons.js?v=24";
 import {
   dataService,
   getSupabaseConfig,
   saveLocalSupabaseConfig,
   clearLocalSupabaseConfig,
   resetDemoDatabase
-} from "./data-service.js?v=23";
+} from "./data-service.js?v=24";
 
 let deferredInstallPrompt = null;
 window.addEventListener("beforeinstallprompt", (e) => {
