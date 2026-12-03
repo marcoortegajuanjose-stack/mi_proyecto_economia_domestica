@@ -1,11 +1,11 @@
-import { renderIcon, CATEGORY_ICON_OPTIONS } from "./icons.js?v=19";
+import { renderIcon, CATEGORY_ICON_OPTIONS } from "./icons.js?v=20";
 import {
   dataService,
   getSupabaseConfig,
   saveLocalSupabaseConfig,
   clearLocalSupabaseConfig,
   resetDemoDatabase
-} from "./data-service.js?v=19";
+} from "./data-service.js?v=20";
 
 let deferredInstallPrompt = null;
 window.addEventListener("beforeinstallprompt", (e) => {
@@ -734,9 +734,7 @@ function renderCategoriesTab() {
   const topFour = firstTen.slice(0, 4).map((c) => renderCategoryTile(c, statsMap.get(Number(c.id_categoria)))).join("");
   const aroundAndBottom = firstTen.slice(4).map((c) => renderCategoryTile(c, statsMap.get(Number(c.id_categoria)))).join("");
 
-  const slot11 = extraCats[0]
-    ? renderCategoryTile(extraCats[0], statsMap.get(Number(extraCats[0].id_categoria)))
-    : `
+  const slot11 = `
       <button type="button" class="cat-tile inactive" id="tile-add-income">
         <span class="cat-name">Ingresar</span>
         <span class="cat-sub-metric">${ingresos.length} mov.</span>
@@ -749,7 +747,7 @@ function renderCategoriesTab() {
 
   const slot12More = `
     <button type="button" class="cat-tile inactive" id="tile-more-categories">
-      <span class="cat-name">${extraCats.length > 1 ? `Más (${extraCats.length - 1})` : "Más..."}</span>
+      <span class="cat-name">${extraCats.length > 0 ? `Más (${extraCats.length})` : "Más..."}</span>
       <span class="cat-sub-metric">Categorías</span>
       <span class="cat-circle more-btn">
         ${renderIcon("chevron-down", 22)}
@@ -1377,17 +1375,32 @@ function openGastoModal({ preselectedCategoryId = null, existing = null } = {}) 
           </div>
           <div class="form-group">
             <label class="form-label" for="gasto-subcategoria">Subcategoría</label>
-            <select id="gasto-subcategoria" class="form-select" required>
-              ${subs.length
-        ? subs
-          .map(
-            (s) =>
-              `<option value="${s.id_subcategoria}" ${existing && Number(existing.id_subcategoria) === Number(s.id_subcategoria) ? "selected" : ""}>${escapeHtml(s.nombre)}</option>`
-          )
-          .join("")
-        : `<option value="">Sin subcategorías</option>`
-      }
-            </select>
+            <div style="display:flex; gap:6px; align-items:center;">
+              <select id="gasto-subcategoria" class="form-select" style="flex:1; min-width:0;" required>
+                ${subs.length
+                  ? subs
+                      .map(
+                        (s) =>
+                          `<option value="${s.id_subcategoria}" ${existing && Number(existing.id_subcategoria) === Number(s.id_subcategoria) ? "selected" : ""}>${escapeHtml(s.nombre)}</option>`
+                      )
+                      .join("")
+                  : `<option value="">Sin subcategorías (pulsa +)</option>`
+                }
+              </select>
+              <button type="button" class="chip-btn primary" id="btn-toggle-inline-subcat" title="Crear subcategoría rápida" style="height:40px; padding:0 10px; border-radius:10px; flex-shrink:0;">
+                ${renderIcon("plus", 15)}
+              </button>
+            </div>
+          </div>
+        </div>
+
+        <div id="inline-subcat-box" class="card" style="display:none; margin-top:-4px; margin-bottom:12px; padding:10px; background:var(--bg-subtle); box-shadow:none;">
+          <div class="form-group" style="margin-bottom:8px;">
+            <input id="inline-subcat-nombre" type="text" class="form-input" placeholder="Nueva subcategoría para esta categoría" />
+          </div>
+          <div style="display:flex; gap:8px;">
+            <button type="button" class="chip-btn primary" id="btn-save-inline-subcat" style="flex:1; justify-content:center; padding:8px;">Guardar subcategoría</button>
+            <button type="button" class="chip-btn" id="btn-cancel-inline-subcat" style="padding:8px 12px;">Cancelar</button>
           </div>
         </div>
 
@@ -1667,7 +1680,7 @@ function openGastoModal({ preselectedCategoryId = null, existing = null } = {}) 
       const subs = state.data.subcategorias.filter((s) => Number(s.id_categoria) === activeCatId);
       subSelect.innerHTML = subs.length
         ? subs.map((s) => `<option value="${s.id_subcategoria}">${escapeHtml(s.nombre)}</option>`).join("")
-        : `<option value="">Crea primero una subcategoría en Fijos</option>`;
+        : `<option value="">Sin subcategorías (pulsa +)</option>`;
 
       renderComercioOptionsAndChips(activeCatId);
 
@@ -1676,6 +1689,59 @@ function openGastoModal({ preselectedCategoryId = null, existing = null } = {}) 
       if (!shouldShowVeh) {
         vehSelect.value = "";
         syncVehChipsUI();
+      }
+    });
+
+    const inlineSubBox = document.getElementById("inline-subcat-box");
+    const inlineSubInput = document.getElementById("inline-subcat-nombre");
+
+    document.getElementById("btn-toggle-inline-subcat")?.addEventListener("click", () => {
+      const isOpen = inlineSubBox.style.display !== "none";
+      inlineSubBox.style.display = isOpen ? "none" : "block";
+      if (!isOpen) inlineSubInput.focus();
+    });
+
+    document.getElementById("btn-cancel-inline-subcat")?.addEventListener("click", () => {
+      inlineSubBox.style.display = "none";
+    });
+
+    const saveInlineSubcat = async () => {
+      const nombre = inlineSubInput.value.trim();
+      if (!nombre) {
+        showToast("Escribe el nombre de la subcategoría", "error");
+        inlineSubInput.focus();
+        return;
+      }
+      const saveBtn = document.getElementById("btn-save-inline-subcat");
+      saveBtn.disabled = true;
+      try {
+        const created = await dataService.saveRecord("subcategorias", "id_subcategoria", {
+          id_categoria: activeCatId,
+          nombre
+        });
+        if (created) {
+          state.data.subcategorias.push(created);
+          const subs = state.data.subcategorias.filter((s) => Number(s.id_categoria) === activeCatId);
+          subSelect.innerHTML = subs
+            .map((s) => `<option value="${s.id_subcategoria}">${escapeHtml(s.nombre)}</option>`)
+            .join("");
+          subSelect.value = String(created.id_subcategoria);
+        }
+        inlineSubInput.value = "";
+        inlineSubBox.style.display = "none";
+        showToast("Subcategoría añadida y seleccionada", "success");
+      } catch (err) {
+        showToast(err.message || "No se pudo guardar la subcategoría", "error");
+      } finally {
+        saveBtn.disabled = false;
+      }
+    };
+
+    document.getElementById("btn-save-inline-subcat")?.addEventListener("click", saveInlineSubcat);
+    inlineSubInput?.addEventListener("keydown", (e) => {
+      if (e.key === "Enter") {
+        e.preventDefault();
+        saveInlineSubcat();
       }
     });
 
@@ -2009,14 +2075,25 @@ function openMoreCategoriesModal() {
   const listHtml = state.data.categorias
     .map((c) => {
       const total = statsMap.get(Number(c.id_categoria))?.total || 0;
+      const isOwned = c.user_id !== null;
       return `
-        <button type="button" class="tx-item" data-pick-cat="${c.id_categoria}" style="width:100%; text-align:left;">
-          <span class="tx-icon" style="background:${escapeHtml(c.color_hex)};">${renderIcon(c.icono, 18)}</span>
-          <span class="tx-body">
-            <span class="tx-title">${escapeHtml(c.nombre)}</span>
-          </span>
-          <span class="tx-amount" style="color:${escapeHtml(c.color_hex)};">${formatMoneyCompact(total)}</span>
-        </button>
+        <div class="tx-item">
+          <button type="button" data-pick-cat="${c.id_categoria}" style="display:flex; align-items:center; gap:11px; flex:1; min-width:0; text-align:left;">
+            <span class="tx-icon" style="background:${escapeHtml(c.color_hex)};">${renderIcon(c.icono, 18)}</span>
+            <span class="tx-body">
+              <span class="tx-title">
+                <span>${escapeHtml(c.nombre)}</span>
+                ${isOwned ? `<span class="badge-fixed">Tuya</span>` : ""}
+              </span>
+            </span>
+            <span class="tx-amount" style="color:${escapeHtml(c.color_hex)};">${formatMoneyCompact(total)}</span>
+          </button>
+          ${
+            isOwned
+              ? `<button type="button" class="icon-mini-btn danger" data-del-more-cat="${c.id_categoria}" title="Eliminar categoría">${renderIcon("trash", 14)}</button>`
+              : ""
+          }
+        </div>
       `;
     })
     .join("");
@@ -2034,6 +2111,25 @@ function openMoreCategoriesModal() {
           openGastoModal({ preselectedCategoryId: catId });
         });
       });
+      document.querySelectorAll("[data-del-more-cat]").forEach((btn) => {
+        btn.addEventListener("click", async () => {
+          const id = Number(btn.dataset.delMoreCat);
+          if (!confirm("¿Seguro que quieres eliminar esta categoría y sus subcategorías?")) return;
+          try {
+            await dataService.deleteRecord("categorias", "id_categoria", id);
+            showToast("Categoría eliminada", "success");
+            await refreshData();
+            openMoreCategoriesModal();
+          } catch (err) {
+            const msg = String(err.message || "");
+            if (msg.toLowerCase().includes("foreign key") || msg.includes("23503")) {
+              showToast("No puedes eliminarla porque ya tiene gastos guardados en ella.", "error");
+            } else {
+              showToast(`No se pudo eliminar: ${msg}`, "error");
+            }
+          }
+        });
+      });
       document.getElementById("btn-modal-new-cat")?.addEventListener("click", openNewCategoriaModal);
     }
   );
@@ -2044,7 +2140,11 @@ function openNewCategoriaModal() {
     <form id="cat-form">
       <div class="form-group">
         <label class="form-label" for="cat-nombre">Nombre de la categoría</label>
-        <input id="cat-nombre" class="form-input" placeholder="Ej. Mascotas" required />
+        <input id="cat-nombre" class="form-input" placeholder="Ej. Mascotas" required autofocus />
+      </div>
+      <div class="form-group">
+        <label class="form-label" for="cat-sub-inicial">Subcategoría inicial (opcional)</label>
+        <input id="cat-sub-inicial" class="form-input" placeholder="Si lo dejas vacío, usará el mismo nombre" />
       </div>
       <div class="form-row-2">
         <div class="form-group">
@@ -2058,23 +2158,34 @@ function openNewCategoriaModal() {
           <input id="cat-color" type="color" class="form-input" value="#FF7043" style="height:42px; padding:4px;" />
         </div>
       </div>
-      <button type="submit" class="btn-primary">Guardar categoría</button>
+      <button type="submit" class="btn-primary" id="btn-save-cat">Guardar categoría</button>
     </form>
   `;
   openModal("Nueva categoría", html, () => {
     document.getElementById("cat-form").addEventListener("submit", async (e) => {
       e.preventDefault();
+      const btn = document.getElementById("btn-save-cat");
+      btn.disabled = true;
       try {
-        await dataService.saveRecord("categorias", "id_categoria", {
-          nombre: document.getElementById("cat-nombre").value.trim(),
+        const nombre = document.getElementById("cat-nombre").value.trim();
+        const subNombre = document.getElementById("cat-sub-inicial").value.trim() || nombre;
+        const createdCat = await dataService.saveRecord("categorias", "id_categoria", {
+          nombre,
           icono: document.getElementById("cat-icono").value,
           color_hex: document.getElementById("cat-color").value
         });
+        if (createdCat?.id_categoria) {
+          await dataService.saveRecord("subcategorias", "id_subcategoria", {
+            id_categoria: createdCat.id_categoria,
+            nombre: subNombre
+          });
+        }
         closeModal();
-        showToast("Categoría creada", "success");
+        showToast("Categoría lista para usar", "success");
         await refreshData();
       } catch (err) {
         showToast(err.message, "error");
+        btn.disabled = false;
       }
     });
   });
