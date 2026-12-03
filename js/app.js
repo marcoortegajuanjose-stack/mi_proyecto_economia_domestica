@@ -1,11 +1,11 @@
-import { renderIcon, CATEGORY_ICON_OPTIONS } from "./icons.js?v=20";
+import { renderIcon, CATEGORY_ICON_OPTIONS } from "./icons.js?v=21";
 import {
   dataService,
   getSupabaseConfig,
   saveLocalSupabaseConfig,
   clearLocalSupabaseConfig,
   resetDemoDatabase
-} from "./data-service.js?v=20";
+} from "./data-service.js?v=21";
 
 let deferredInstallPrompt = null;
 window.addEventListener("beforeinstallprompt", (e) => {
@@ -22,8 +22,17 @@ const MONTHS_ES = [
   "Julio", "Agosto", "Septiembre", "Octubre", "Noviembre", "Diciembre"
 ];
 
+const TAB_LABELS = {
+  accounts: "Cuentas",
+  categories: "Categorías",
+  transactions: "Movimientos",
+  catalogs: "Fijos",
+  overview: "Resumen"
+};
+
 const state = {
   tab: "categories", // accounts | categories | transactions | catalogs | overview
+  tabHistory: [],
   periodMode: "month", // month | year | all
   selectedMonth: currentYearMonth(),
   selectedMetodoId: "all", // "all" or numeric id_metodo
@@ -387,6 +396,20 @@ function render() {
     }
 
     <main class="main-content" id="main-content">
+      ${
+        state.tab !== "categories"
+          ? `<div class="back-bar">
+              <button type="button" class="back-btn" id="btn-go-back">
+                ${renderIcon("arrow-left", 15)}
+                <span>Volver${
+                  state.tabHistory.length
+                    ? ` a ${escapeHtml(TAB_LABELS[state.tabHistory[state.tabHistory.length - 1].tab] || "Categorías")}`
+                    : " a Categorías"
+                }</span>
+              </button>
+            </div>`
+          : ""
+      }
       ${renderActiveTab()}
     </main>
 
@@ -771,7 +794,6 @@ function renderCategoriesTab() {
             <button type="button" class="donut-income" id="donut-add-income" title="Añadir ingreso">
               ${formatMoneyCompact(totalIncomes)}
             </button>
-            <span class="donut-add-income-hint">+ Tocar para anotar</span>
           </div>
         </div>
       </div>
@@ -1794,11 +1816,11 @@ function openGastoModal({ preselectedCategoryId = null, existing = null } = {}) 
     });
 
     document.getElementById("btn-view-cat-tx")?.addEventListener("click", () => {
-      state.txCategoryFilter = Number(activeCatId);
-      state.txFilter = "gastos";
-      state.tab = "transactions";
       closeModal();
-      render();
+      navigateToTab("transactions", {
+        txCategoryFilter: Number(activeCatId),
+        txFilter: "gastos"
+      });
     });
 
     document.getElementById("gasto-form").addEventListener("submit", async (e) => {
@@ -2029,11 +2051,11 @@ function openIngresoModal(existing = null) {
     });
 
     document.getElementById("btn-view-ingresos-tx")?.addEventListener("click", () => {
-      state.txCategoryFilter = null;
-      state.txFilter = "ingresos";
-      state.tab = "transactions";
       closeModal();
-      render();
+      navigateToTab("transactions", {
+        txCategoryFilter: null,
+        txFilter: "ingresos"
+      });
     });
 
     document.getElementById("ingreso-form").addEventListener("submit", async (e) => {
@@ -2664,21 +2686,49 @@ function openUserSettingsModal() {
       });
 
       document.getElementById("btn-go-catalogs")?.addEventListener("click", () => {
-        state.tab = "catalogs";
         closeModal();
-        render();
+        navigateToTab("catalogs");
       });
       document.getElementById("btn-go-accounts")?.addEventListener("click", () => {
-        state.tab = "accounts";
         closeModal();
-        render();
+        navigateToTab("accounts");
       });
       document.getElementById("btn-open-sb-dev")?.addEventListener("click", openSupabaseConfigModal);
     }
   );
 }
 
+function navigateToTab(nextTab, extra = {}) {
+  const sameTab = state.tab === nextTab && !("txCategoryFilter" in extra);
+  if (!sameTab) {
+    state.tabHistory.push({
+      tab: state.tab,
+      txCategoryFilter: state.txCategoryFilter,
+      txFilter: state.txFilter
+    });
+    if (state.tabHistory.length > 20) state.tabHistory.shift();
+  }
+  state.tab = nextTab;
+  if ("txCategoryFilter" in extra) state.txCategoryFilter = extra.txCategoryFilter;
+  if ("txFilter" in extra) state.txFilter = extra.txFilter;
+  render();
+}
+
+function goBackTab() {
+  const prev = state.tabHistory.pop();
+  if (prev) {
+    state.tab = prev.tab;
+    state.txCategoryFilter = prev.txCategoryFilter;
+    state.txFilter = prev.txFilter;
+  } else {
+    state.tab = "categories";
+    state.txCategoryFilter = null;
+  }
+  render();
+}
+
 function bindGlobalHeaderAndNav() {
+  document.getElementById("btn-go-back")?.addEventListener("click", goBackTab);
   document.getElementById("btn-profile")?.addEventListener("click", openProfileModal);
   document.getElementById("btn-user-settings")?.addEventListener("click", openUserSettingsModal);
   document.getElementById("btn-connect-banner")?.addEventListener("click", openSupabaseConfigModal);
@@ -2714,8 +2764,7 @@ function bindGlobalHeaderAndNav() {
 
   document.querySelectorAll(".nav-item[data-tab]").forEach((btn) => {
     btn.addEventListener("click", () => {
-      state.tab = btn.dataset.tab;
-      render();
+      navigateToTab(btn.dataset.tab);
     });
   });
 }
