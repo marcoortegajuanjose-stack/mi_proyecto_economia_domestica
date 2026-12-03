@@ -373,6 +373,7 @@ class DataService {
       const db = loadDemoDb();
       return {
         ...db,
+        categorias: normalizeGlobalCategories(db.categorias),
         resumenMensual: computeMonthlySummaryFromLists(db.gastos, db.ingresos)
       };
     }
@@ -427,14 +428,7 @@ class DataService {
       console.warn("Vista resumen_ahorro_mensual fallback local:", resRes.error.message);
     }
 
-    const categorias = (catRes.data || []).map((c) => {
-      if (c.user_id !== null) return c;
-      if (c.nombre === "Vehículo Propio") return { ...c, nombre: "Vehículos" };
-        if (c.nombre === "Transporte" && ["#50E3C2", "#0891B2", "#EA580C"].includes(c.color_hex?.toUpperCase())) {
-          return { ...c, color_hex: "#EAB308" };
-        }
-        return c;
-      });
+    const categorias = normalizeGlobalCategories(catRes.data);
 
     return {
       categorias,
@@ -508,6 +502,20 @@ class DataService {
     const { error } = await this.supabase.from(table).delete().eq(idKey, idValue);
     if (error) throw error;
   }
+}
+
+function normalizeGlobalCategories(list) {
+  return (list || []).map((c) => {
+    if (c.user_id !== null) return c;
+    if (c.nombre === "Vehículo Propio") return { ...c, nombre: "Vehículos" };
+    if (
+      c.nombre === "Transporte" &&
+      ["#50E3C2", "#0891B2", "#EA580C", "#FACC15", "#F8E08E"].includes(c.color_hex?.toUpperCase())
+    ) {
+      return { ...c, color_hex: "#EAB308" };
+    }
+    return c;
+  });
 }
 
 export const dataService = new DataService();

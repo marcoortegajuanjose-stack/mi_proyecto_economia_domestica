@@ -1,11 +1,11 @@
-import { renderIcon, CATEGORY_ICON_OPTIONS } from "./icons.js?v=26";
+import { renderIcon, CATEGORY_ICON_OPTIONS } from "./icons.js?v=27";
 import {
   dataService,
   getSupabaseConfig,
   saveLocalSupabaseConfig,
   clearLocalSupabaseConfig,
   resetDemoDatabase
-} from "./data-service.js?v=26";
+} from "./data-service.js?v=27";
 
 let deferredInstallPrompt = null;
 window.addEventListener("beforeinstallprompt", (e) => {
@@ -14,7 +14,7 @@ window.addEventListener("beforeinstallprompt", (e) => {
 });
 
 if ("serviceWorker" in navigator) {
-  navigator.serviceWorker.register("./sw.js").catch(() => { });
+  navigator.serviceWorker.register("./sw.js", { updateViaCache: "none" }).catch(() => { });
 }
 
 const MONTHS_ES = [
@@ -715,14 +715,18 @@ function renderCategoryTile(cat, stats) {
   const count = stats?.count || 0;
   const isActive = spent > 0;
   const hexUpper = String(cat.color_hex || "").toUpperCase();
-  const isYellowAccent = hexUpper === "#EAB308" || hexUpper === "#FACC15";
+  const isYellowAccent =
+    (cat.user_id === null && cat.nombre === "Transporte") ||
+    hexUpper === "#EAB308" ||
+    hexUpper === "#FACC15" ||
+    hexUpper === "#F8E08E";
 
   let bgStyle;
   let amountColorStyle = isActive ? `color:${escapeHtml(cat.color_hex)}` : "";
   if (isYellowAccent) {
     bgStyle = isActive
       ? "background: #F8E08E; color: #1E293B; border: 2px solid #EAB308;"
-      : "background: #FDF4CE; color: #334155; border: 2px solid #EAB308;";
+      : "background: rgba(248, 224, 142, 0.72); color: #334155; border: 2px solid #EAB308;";
     if (isActive) amountColorStyle = "color: #A16207;";
   } else {
     bgStyle = isActive
