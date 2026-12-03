@@ -1,11 +1,11 @@
-import { renderIcon, CATEGORY_ICON_OPTIONS } from "./icons.js?v=21";
+import { renderIcon, CATEGORY_ICON_OPTIONS } from "./icons.js?v=22";
 import {
   dataService,
   getSupabaseConfig,
   saveLocalSupabaseConfig,
   clearLocalSupabaseConfig,
   resetDemoDatabase
-} from "./data-service.js?v=21";
+} from "./data-service.js?v=22";
 
 let deferredInstallPrompt = null;
 window.addEventListener("beforeinstallprompt", (e) => {
@@ -26,18 +26,19 @@ const TAB_LABELS = {
   accounts: "Cuentas",
   categories: "Categorías",
   transactions: "Movimientos",
-  catalogs: "Fijos",
+  catalogs: "Gestión",
   overview: "Resumen"
 };
 
 const state = {
   tab: "categories", // accounts | categories | transactions | catalogs | overview
+  catalogSubTab: "fijos", // fijos | categorias
   tabHistory: [],
   periodMode: "month", // month | year | all
   selectedMonth: currentYearMonth(),
   selectedMetodoId: "all", // "all" or numeric id_metodo
   txFilter: "all", // all | gastos | ingresos | fijos
-  txCategoryFilter: null,
+  txEntityFilter: null, // { type: "categoria"|"metodo"|"comercio"|"vehiculo", id: number, label: string }
   txSearch: "",
   txAllHistory: false,
   authMode: "signin", // signin | signup | forgot
@@ -417,7 +418,7 @@ function render() {
       ${renderNavItem("accounts", "wallet", "Cuentas")}
       ${renderNavItem("categories", "pie-chart", "Categorías")}
       ${renderNavItem("transactions", "receipt", "Movimientos")}
-      ${renderNavItem("catalogs", "gauge", "Fijos")}
+      ${renderNavItem("catalogs", "gauge", "Gestión")}
       ${renderNavItem("overview", "trending-up", "Resumen")}
     </nav>
   `;
@@ -822,35 +823,43 @@ function renderCategoriesTab() {
  * ============================================================================ */
 
 function renderAccountsTab() {
+  const { gastos: periodGastos, ingresos: periodIngresos } = getMonthRecords();
+  const periodLabel = getPeriodLabel();
+
   const metodosHtml = state.data.metodos_pago
     .map((m) => {
-      const ing = state.data.ingresos
-        .filter((i) => i.id_metodo === m.id_metodo)
+      const mId = Number(m.id_metodo);
+      const ing = periodIngresos
+        .filter((i) => Number(i.id_metodo) === mId)
         .reduce((s, i) => s + Number(i.importe || 0), 0);
-      const gas = state.data.gastos
-        .filter((g) => g.id_metodo === m.id_metodo)
+      const gas = periodGastos
+        .filter((g) => Number(g.id_metodo) === mId)
         .reduce((s, g) => s + Number(g.importe || 0), 0);
       const saldo = ing - gas;
       const isOwned = m.user_id !== null;
       return `
         <div class="tx-item">
-          <div class="tx-icon" style="background: #7b1fa2;">${renderIcon("wallet", 18)}</div>
-          <div class="tx-body">
-            <div class="tx-title">
-              <span>${escapeHtml(m.nombre)}</span>
-              ${!isOwned ? `<span class="badge-global">Base</span>` : ""}
-            </div>
-            <div class="tx-meta">Ingresos: ${formatMoneyCompact(ing)} · Gastos: ${formatMoneyCompact(gas)}</div>
-          </div>
-          <div class="tx-right">
-            <span class="tx-amount ${saldo >= 0 ? "income" : "expense"}">${formatMoney(saldo)}</span>
-            ${isOwned
-          ? `<div class="tx-actions">
-                    <button class="icon-mini-btn danger" data-del-table="metodos_pago" data-del-key="id_metodo" data-del-id="${m.id_metodo}" title="Eliminar">${renderIcon("trash", 14)}</button>
-                  </div>`
-          : ""
-        }
-          </div>
+          <button type="button" data-open-entity-type="metodo" data-open-entity-id="${m.id_metodo}" data-open-entity-label="${escapeHtml(m.nombre)}" style="display:flex; align-items:center; gap:11px; flex:1; min-width:0; text-align:left;">
+            <span class="tx-icon" style="background: var(--purple-main);">${renderIcon("wallet", 18)}</span>
+            <span class="tx-body">
+              <span class="tx-title">
+                <span>${escapeHtml(m.nombre)}</span>
+                ${!isOwned ? `<span class="badge-global">Base</span>` : ""}
+              </span>
+              <span class="tx-meta">Ingresos: ${formatMoneyCompact(ing)} · Gastos: ${formatMoneyCompact(gas)}</span>
+            </span>
+            <span class="tx-right">
+              <span class="tx-amount ${saldo >= 0 ? "income" : "expense"}">${formatMoney(saldo)}</span>
+              <span class="tx-meta">Ver mov. ›</span>
+            </span>
+          </button>
+          ${
+            isOwned
+              ? `<div class="tx-actions">
+                  <button class="icon-mini-btn danger" data-del-table="metodos_pago" data-del-key="id_metodo" data-del-id="${m.id_metodo}" title="Eliminar">${renderIcon("trash", 14)}</button>
+                </div>`
+              : ""
+          }
         </div>
       `;
     })
@@ -858,47 +867,64 @@ function renderAccountsTab() {
 
   const comerciosHtml = state.data.comercios.length
     ? state.data.comercios
-      .map(
-        (c) => `
-          <div class="tx-item">
-            <div class="tx-icon" style="background: #4A90E2;">${renderIcon("store", 18)}</div>
-            <div class="tx-body">
-              <div class="tx-title">${escapeHtml(c.nombre)}</div>
-              <div class="tx-meta">${escapeHtml(c.tipo_ubicacion || "Físico")}${c.ciudad ? ` · ${escapeHtml(c.ciudad)}` : ""}</div>
-            </div>
-            <div class="tx-right">
+        .map((c) => {
+          const cId = Number(c.id_comercio);
+          const items = periodGastos.filter((g) => Number(g.id_comercio) === cId);
+          const spent = items.reduce((s, g) => s + Number(g.importe || 0), 0);
+          return `
+            <div class="tx-item">
+              <button type="button" data-open-entity-type="comercio" data-open-entity-id="${c.id_comercio}" data-open-entity-label="${escapeHtml(c.nombre)}" style="display:flex; align-items:center; gap:11px; flex:1; min-width:0; text-align:left;">
+                <span class="tx-icon" style="background: #4A90E2;">${renderIcon("store", 18)}</span>
+                <span class="tx-body">
+                  <span class="tx-title">${escapeHtml(c.nombre)}</span>
+                  <span class="tx-meta">${escapeHtml(c.tipo_ubicacion || "Físico")}${c.ciudad ? ` · ${escapeHtml(c.ciudad)}` : ""} · ${items.length} mov.</span>
+                </span>
+                <span class="tx-right">
+                  <span class="tx-amount expense">${formatMoneyCompact(spent)}</span>
+                  <span class="tx-meta">Ver ›</span>
+                </span>
+              </button>
               <div class="tx-actions">
                 <button class="icon-mini-btn danger" data-del-table="comercios" data-del-key="id_comercio" data-del-id="${c.id_comercio}" title="Eliminar">${renderIcon("trash", 14)}</button>
               </div>
             </div>
-          </div>
-        `
-      )
-      .join("")
+          `;
+        })
+        .join("")
     : `<div class="empty-state">No has añadido lugares aún (opcional al registrar gastos).</div>`;
 
   const vehiculosHtml = state.data.vehiculos.length
     ? state.data.vehiculos
-      .map(
-        (v) => `
-          <div class="tx-item">
-            <div class="tx-icon" style="background: #D0021B;">${renderIcon("car", 18)}</div>
-            <div class="tx-body">
-              <div class="tx-title">${escapeHtml(v.alias)}</div>
-              <div class="tx-meta">${escapeHtml(v.modelo || "Sin modelo")}${v.matricula ? ` · ${escapeHtml(v.matricula)}` : ""}</div>
-            </div>
-            <div class="tx-right">
+        .map((v) => {
+          const vId = Number(v.id_vehiculo);
+          const items = periodGastos.filter((g) => Number(g.id_vehiculo) === vId);
+          const spent = items.reduce((s, g) => s + Number(g.importe || 0), 0);
+          return `
+            <div class="tx-item">
+              <button type="button" data-open-entity-type="vehiculo" data-open-entity-id="${v.id_vehiculo}" data-open-entity-label="${escapeHtml(v.alias)}" style="display:flex; align-items:center; gap:11px; flex:1; min-width:0; text-align:left;">
+                <span class="tx-icon" style="background: #D0021B;">${renderIcon("car", 18)}</span>
+                <span class="tx-body">
+                  <span class="tx-title">${escapeHtml(v.alias)}</span>
+                  <span class="tx-meta">${escapeHtml(v.modelo || "Sin modelo")}${v.matricula ? ` · ${escapeHtml(v.matricula)}` : ""} · ${items.length} mov.</span>
+                </span>
+                <span class="tx-right">
+                  <span class="tx-amount expense">${formatMoneyCompact(spent)}</span>
+                  <span class="tx-meta">Ver ›</span>
+                </span>
+              </button>
               <div class="tx-actions">
                 <button class="icon-mini-btn danger" data-del-table="vehiculos" data-del-key="id_vehiculo" data-del-id="${v.id_vehiculo}" title="Eliminar">${renderIcon("trash", 14)}</button>
               </div>
             </div>
-          </div>
-        `
-      )
-      .join("")
+          `;
+        })
+        .join("")
     : `<div class="empty-state">No has registrado vehículos todavía.</div>`;
 
   return `
+    <p class="helper-note" style="margin:0 0 10px;">
+      Mostrando importes de <strong>${escapeHtml(periodLabel)}</strong>. Toca cualquier cuenta, lugar o vehículo para ver sus movimientos y consultar otros plazos.
+    </p>
     <div class="section-header">
       <h2 class="section-title">Métodos de pago / Cuentas</h2>
       <button class="chip-btn primary" id="btn-add-metodo">${renderIcon("plus", 14)} Añadir</button>
@@ -943,15 +969,23 @@ function renderTransactionsTab() {
     ? filterByMetodo(state.data.ingresos).filter((i) => String(i.fecha).startsWith(txPrefix))
     : filterByMetodo(state.data.ingresos);
 
+  const ef = state.txEntityFilter;
+  const includeIngresos = !ef || ef.type === "metodo";
+
   let combined = [];
 
   for (const g of sourceGastos) {
-    const sub = subMap.get(g.id_subcategoria);
-    const cat = sub ? catMap.get(sub.id_categoria) : null;
-    if (state.txCategoryFilter && (!cat || cat.id_categoria !== state.txCategoryFilter)) continue;
-    const metodo = metMap.get(g.id_metodo);
-    const comercio = g.id_comercio ? comMap.get(g.id_comercio) : null;
-    const vehiculo = g.id_vehiculo ? vehMap.get(g.id_vehiculo) : null;
+    const sub = subMap.get(Number(g.id_subcategoria));
+    const cat = sub ? catMap.get(Number(sub.id_categoria)) : null;
+    if (ef) {
+      if (ef.type === "categoria" && (!cat || Number(cat.id_categoria) !== Number(ef.id))) continue;
+      if (ef.type === "metodo" && Number(g.id_metodo) !== Number(ef.id)) continue;
+      if (ef.type === "comercio" && Number(g.id_comercio) !== Number(ef.id)) continue;
+      if (ef.type === "vehiculo" && Number(g.id_vehiculo) !== Number(ef.id)) continue;
+    }
+    const metodo = metMap.get(Number(g.id_metodo));
+    const comercio = g.id_comercio ? comMap.get(Number(g.id_comercio)) : null;
+    const vehiculo = g.id_vehiculo ? vehMap.get(Number(g.id_vehiculo)) : null;
     combined.push({
       type: "gasto",
       id: g.id_gasto,
@@ -974,10 +1008,11 @@ function renderTransactionsTab() {
     });
   }
 
-  if (!state.txCategoryFilter) {
+  if (includeIngresos) {
     for (const i of sourceIngresos) {
-      const fuente = fueMap.get(i.id_fuente);
-      const metodo = metMap.get(i.id_metodo);
+      if (ef?.type === "metodo" && Number(i.id_metodo) !== Number(ef.id)) continue;
+      const fuente = fueMap.get(Number(i.id_fuente));
+      const metodo = metMap.get(Number(i.id_metodo));
       combined.push({
         type: "ingreso",
         id: i.id_ingreso,
@@ -1009,12 +1044,19 @@ function renderTransactionsTab() {
 
   combined.sort((a, b) => b.fecha.localeCompare(a.fecha) || b.id - a.id);
 
-  const activeCatObj = state.txCategoryFilter ? catMap.get(state.txCategoryFilter) : null;
+  const filteredGastosSum = combined.filter((x) => x.type === "gasto").reduce((s, x) => s + x.importe, 0);
+  const filteredIngresosSum = combined.filter((x) => x.type === "ingreso").reduce((s, x) => s + x.importe, 0);
+  const filterTypePrefix = {
+    categoria: "Categoría",
+    metodo: "Cuenta",
+    comercio: "Lugar",
+    vehiculo: "Vehículo"
+  };
 
   const listHtml = combined.length
     ? combined
-      .map(
-        (item) => `
+        .map(
+          (item) => `
           <div class="tx-item">
             <div class="tx-icon" style="background: ${escapeHtml(item.color)};">
               ${renderIcon(item.icon, 18)}
@@ -1037,8 +1079,8 @@ function renderTransactionsTab() {
             </div>
           </div>
         `
-      )
-      .join("")
+        )
+        .join("")
     : `<div class="empty-state">No hay movimientos para este filtro.</div>`;
 
   return `
@@ -1050,12 +1092,20 @@ function renderTransactionsTab() {
       </div>
     </div>
 
-    ${activeCatObj
-      ? `<div class="mode-banner" style="border-radius:10px; margin-bottom:10px;">
-            <span>Filtrado por categoría: <strong>${escapeHtml(activeCatObj.nombre)}</strong></span>
-            <button type="button" class="mode-banner-btn" id="btn-clear-cat-filter">Ver todas</button>
+    ${
+      ef
+        ? `<div class="mode-banner" style="border-radius:10px; margin-bottom:10px;">
+            <span>
+              <strong>${escapeHtml(filterTypePrefix[ef.type] || "Filtro")}:</strong> ${escapeHtml(ef.label)}
+              <span style="opacity:0.85;">(${combined.length} mov. · ${
+                includeIngresos
+                  ? `Balance ${formatMoneyCompact(filteredIngresosSum - filteredGastosSum)}`
+                  : `Total ${formatMoneyCompact(filteredGastosSum)}`
+              })</span>
+            </span>
+            <button type="button" class="mode-banner-btn" id="btn-clear-entity-filter">Ver todo</button>
           </div>`
-      : ""
+        : ""
     }
 
     <div class="auth-tabs" style="margin-bottom:10px;">
@@ -1069,16 +1119,16 @@ function renderTransactionsTab() {
 
     <div class="filter-row">
       ${[
-      ["all", "Todos"],
-      ["gastos", "Gastos"],
-      ["ingresos", "Ingresos"],
-      ["fijos", "Fijos"]
-    ]
-      .map(
-        ([k, lbl]) =>
-          `<button class="filter-pill ${state.txFilter === k ? "active" : ""}" data-tx-filter="${k}">${lbl}</button>`
-      )
-      .join("")}
+        ["all", "Todos"],
+        ["gastos", "Gastos"],
+        ["ingresos", "Ingresos"],
+        ["fijos", "Fijos"]
+      ]
+        .map(
+          ([k, lbl]) =>
+            `<button class="filter-pill ${state.txFilter === k ? "active" : ""}" data-tx-filter="${k}">${lbl}</button>`
+        )
+        .join("")}
     </div>
 
     <div class="search-box">
@@ -1091,64 +1141,198 @@ function renderTransactionsTab() {
 }
 
 /* ============================================================================
- * TAB 4: FIJOS Y CATÁLOGOS (GESTIÓN DE CATEGORÍAS, SUBCATEGORÍAS, FUENTES)
+ * TAB 4: GESTIÓN (SUBPESTAÑAS FIJOS | CATEGORÍAS)
  * ============================================================================ */
 
 function renderCatalogsTab() {
   const { catMap, subMap, fueMap } = buildLookupMaps();
   const { gastos, ingresos } = getMonthRecords();
+  const statsMap = getCategoryStatsForMonth(gastos, subMap);
+
   const fixedGastos = gastos.filter((g) => g.es_gasto_fijo);
   const fixedIngresos = ingresos.filter((i) => i.es_ingreso_fijo);
   const totalFixedOut = fixedGastos.reduce((s, g) => s + Number(g.importe || 0), 0);
   const totalFixedIn = fixedIngresos.reduce((s, i) => s + Number(i.importe || 0), 0);
 
+  const subTabsHtml = `
+    <div class="auth-tabs" style="margin-bottom:12px;">
+      <button type="button" class="auth-tab ${state.catalogSubTab === "fijos" ? "active" : ""}" data-catalog-sub="fijos">
+        Pagos fijos
+      </button>
+      <button type="button" class="auth-tab ${state.catalogSubTab === "categorias" ? "active" : ""}" data-catalog-sub="categorias">
+        Categorías
+      </button>
+    </div>
+  `;
+
+  if (state.catalogSubTab === "fijos") {
+    const prevMonth = shiftMonth(state.selectedMonth, -1);
+    const prevFixedGastos =
+      state.periodMode === "month"
+        ? filterByMetodo(state.data.gastos).filter(
+            (g) => g.es_gasto_fijo && String(g.fecha).startsWith(prevMonth)
+          )
+        : [];
+    const prevFixedIngresos =
+      state.periodMode === "month"
+        ? filterByMetodo(state.data.ingresos).filter(
+            (i) => i.es_ingreso_fijo && String(i.fecha).startsWith(prevMonth)
+          )
+        : [];
+    const canCopyPrev =
+      state.periodMode === "month" && (prevFixedGastos.length > 0 || prevFixedIngresos.length > 0);
+
+    const fixedGastosHtml = fixedGastos.length
+      ? `<div class="tx-list" style="margin-bottom:14px;">
+          ${fixedGastos
+            .map((g) => {
+              const sub = subMap.get(Number(g.id_subcategoria));
+              const cat = sub ? catMap.get(Number(sub.id_categoria)) : null;
+              return `
+                <div class="tx-item">
+                  <div class="tx-icon" style="background:${escapeHtml(cat?.color_hex || "#1e3a5f")};">
+                    ${renderIcon(cat?.icono || "repeat", 17)}
+                  </div>
+                  <div class="tx-body">
+                    <div class="tx-title">${escapeHtml(sub?.nombre || "Gasto fijo")}</div>
+                    <div class="tx-meta">${escapeHtml(g.fecha)}${cat ? ` · ${escapeHtml(cat.nombre)}` : ""}${g.descripcion ? ` · ${escapeHtml(g.descripcion)}` : ""}</div>
+                  </div>
+                  <div class="tx-right">
+                    <span class="tx-amount expense">-${formatMoney(g.importe)}</span>
+                    <div class="tx-actions">
+                      <button class="icon-mini-btn" data-edit-type="gasto" data-edit-id="${g.id_gasto}" title="Editar">${renderIcon("edit", 14)}</button>
+                      <button class="icon-mini-btn danger" data-del-table="gastos" data-del-key="id_gasto" data-del-id="${g.id_gasto}" title="Eliminar">${renderIcon("trash", 14)}</button>
+                    </div>
+                  </div>
+                </div>
+              `;
+            })
+            .join("")}
+        </div>`
+      : `<div class="card helper-note">Aún no tienes gastos fijos en ${escapeHtml(getPeriodLabel())}.</div>`;
+
+    const fixedIngresosHtml = fixedIngresos.length
+      ? `<div class="tx-list">
+          ${fixedIngresos
+            .map((i) => {
+              const fuente = fueMap.get(Number(i.id_fuente));
+              return `
+                <div class="tx-item">
+                  <div class="tx-icon" style="background: var(--income-teal);">
+                    ${renderIcon("trending-up", 17)}
+                  </div>
+                  <div class="tx-body">
+                    <div class="tx-title">${escapeHtml(fuente?.nombre || "Ingreso fijo")}</div>
+                    <div class="tx-meta">${escapeHtml(i.fecha)}${i.descripcion ? ` · ${escapeHtml(i.descripcion)}` : ""}</div>
+                  </div>
+                  <div class="tx-right">
+                    <span class="tx-amount income">+${formatMoney(i.importe)}</span>
+                    <div class="tx-actions">
+                      <button class="icon-mini-btn" data-edit-type="ingreso" data-edit-id="${i.id_ingreso}" title="Editar">${renderIcon("edit", 14)}</button>
+                      <button class="icon-mini-btn danger" data-del-table="ingresos" data-del-key="id_ingreso" data-del-id="${i.id_ingreso}" title="Eliminar">${renderIcon("trash", 14)}</button>
+                    </div>
+                  </div>
+                </div>
+              `;
+            })
+            .join("")}
+        </div>`
+      : `<div class="card helper-note">Aún no tienes ingresos fijos en ${escapeHtml(getPeriodLabel())}.</div>`;
+
+    return `
+      ${subTabsHtml}
+      <div class="section-header">
+        <h2 class="section-title">Fijos · ${escapeHtml(getPeriodLabel())}</h2>
+        <div style="display:flex; gap:6px;">
+          <button class="chip-btn" id="btn-add-fixed-gasto">${renderIcon("plus", 13)} Gasto</button>
+          <button class="chip-btn primary" id="btn-add-fixed-ingreso">${renderIcon("plus", 13)} Ingreso</button>
+        </div>
+      </div>
+
+      <div class="kpi-grid">
+        <div class="kpi-card">
+          <div class="kpi-label">Gastos fijos</div>
+          <div class="kpi-value expense">${formatMoney(totalFixedOut)}</div>
+          <div class="helper-note">${fixedGastos.length} conceptos</div>
+        </div>
+        <div class="kpi-card">
+          <div class="kpi-label">Ingresos fijos</div>
+          <div class="kpi-value income">${formatMoney(totalFixedIn)}</div>
+          <div class="helper-note">${fixedIngresos.length} conceptos</div>
+        </div>
+      </div>
+
+      ${
+        canCopyPrev
+          ? `<button type="button" class="btn-secondary" id="btn-copy-prev-fixed" style="margin-bottom:12px;">
+              Copiar fijos de ${escapeHtml(formatMonthLabel(prevMonth))} (${prevFixedGastos.length + prevFixedIngresos.length})
+            </button>`
+          : ""
+      }
+
+      <div class="section-header">
+        <h3 class="section-title" style="font-size:0.9rem;">Gastos fijos</h3>
+      </div>
+      ${fixedGastosHtml}
+
+      <div class="section-header" style="margin-top:8px;">
+        <h3 class="section-title" style="font-size:0.9rem;">Ingresos fijos</h3>
+      </div>
+      ${fixedIngresosHtml}
+    `;
+  }
+
   const catsHtml = state.data.categorias
     .map((c) => {
-      const subs = state.data.subcategorias.filter((s) => s.id_categoria === c.id_categoria);
+      const subs = state.data.subcategorias.filter((s) => Number(s.id_categoria) === Number(c.id_categoria));
+      const catStats = statsMap.get(Number(c.id_categoria)) || { total: 0, count: 0 };
       const isOwned = c.user_id !== null;
       return `
         <div class="card" style="padding:12px;">
           <div style="display:flex; align-items:center; justify-content:space-between; gap:8px;">
-            <div style="display:flex; align-items:center; gap:10px;">
-              <span class="tx-icon" style="width:34px; height:34px; background:${escapeHtml(c.color_hex)};">
+            <button type="button" data-open-entity-type="categoria" data-open-entity-id="${c.id_categoria}" data-open-entity-label="${escapeHtml(c.nombre)}" style="display:flex; align-items:center; gap:10px; flex:1; min-width:0; text-align:left;">
+              <span class="tx-icon" style="width:36px; height:36px; background:${escapeHtml(c.color_hex)};">
                 ${renderIcon(c.icono, 17)}
               </span>
-              <div>
-                <div style="font-size:0.88rem; font-weight:700;">
+              <span style="min-width:0;">
+                <span style="display:block; font-size:0.88rem; font-weight:700;">
                   ${escapeHtml(c.nombre)}
-                  ${!isOwned ? `<span class="badge-global">Global</span>` : ""}
-                </div>
-                <div style="font-size:0.73rem; color:var(--text-muted);">
-                  ${subs.length} subcategorías
-                </div>
-              </div>
-            </div>
-            <div style="display:flex; gap:4px;">
+                  ${!isOwned ? `<span class="badge-global">Global</span>` : `<span class="badge-fixed">Tuya</span>`}
+                </span>
+                <span style="display:block; font-size:0.73rem; color:var(--text-muted);">
+                  ${formatMoneyCompact(catStats.total)} (${catStats.count} mov.) · Tocar para ver ›
+                </span>
+              </span>
+            </button>
+            <div style="display:flex; gap:4px; flex-shrink:0;">
               <button class="chip-btn" data-add-sub-cat="${c.id_categoria}">${renderIcon("plus", 13)} Subcat.</button>
-              ${isOwned
-          ? `<button class="icon-mini-btn danger" data-del-table="categorias" data-del-key="id_categoria" data-del-id="${c.id_categoria}" title="Eliminar">${renderIcon("trash", 14)}</button>`
-          : ""
-        }
+              ${
+                isOwned
+                  ? `<button class="icon-mini-btn danger" data-del-table="categorias" data-del-key="id_categoria" data-del-id="${c.id_categoria}" title="Eliminar">${renderIcon("trash", 14)}</button>`
+                  : ""
+              }
             </div>
           </div>
-          ${subs.length
-          ? `<div style="display:flex; flex-wrap:wrap; gap:6px; margin-top:10px;">
+          ${
+            subs.length
+              ? `<div style="display:flex; flex-wrap:wrap; gap:6px; margin-top:10px;">
                   ${subs
-            .map(
-              (s) => `
+                    .map(
+                      (s) => `
                       <span class="filter-pill" style="display:inline-flex; align-items:center; gap:5px; font-size:0.72rem; padding:4px 9px;">
                         ${escapeHtml(s.nombre)}
-                        ${s.user_id !== null
-                  ? `<button type="button" data-del-table="subcategorias" data-del-key="id_subcategoria" data-del-id="${s.id_subcategoria}" style="color:#dc2626; font-weight:700;">×</button>`
-                  : ""
-                }
+                        ${
+                          s.user_id !== null
+                            ? `<button type="button" data-del-table="subcategorias" data-del-key="id_subcategoria" data-del-id="${s.id_subcategoria}" style="color:#dc2626; font-weight:700;">×</button>`
+                            : ""
+                        }
                       </span>
                     `
-            )
-            .join("")}
+                    )
+                    .join("")}
                 </div>`
-          : ""
-        }
+              : ""
+          }
         </div>
       `;
     })
@@ -1159,9 +1343,10 @@ function renderCatalogsTab() {
       (f) => `
       <span class="filter-pill" style="display:inline-flex; align-items:center; gap:6px;">
         ${escapeHtml(f.nombre)}
-        ${f.user_id !== null
-          ? `<button type="button" data-del-table="fuentes_ingreso" data-del-key="id_fuente" data-del-id="${f.id_fuente}" style="color:#dc2626; font-weight:700;">×</button>`
-          : ""
+        ${
+          f.user_id !== null
+            ? `<button type="button" data-del-table="fuentes_ingreso" data-del-key="id_fuente" data-del-id="${f.id_fuente}" style="color:#dc2626; font-weight:700;">×</button>`
+            : ""
         }
       </span>
     `
@@ -1169,47 +1354,10 @@ function renderCatalogsTab() {
     .join("");
 
   return `
-    <div class="section-header">
-      <h2 class="section-title">Movimientos fijos · ${escapeHtml(getPeriodLabel())}</h2>
-    </div>
-    <div class="kpi-grid">
-      <div class="kpi-card">
-        <div class="kpi-label">Gastos fijos</div>
-        <div class="kpi-value expense">${formatMoney(totalFixedOut)}</div>
-        <div class="helper-note">${fixedGastos.length} conceptos</div>
-      </div>
-      <div class="kpi-card">
-        <div class="kpi-label">Ingresos fijos</div>
-        <div class="kpi-value income">${formatMoney(totalFixedIn)}</div>
-        <div class="helper-note">${fixedIngresos.length} conceptos</div>
-      </div>
-    </div>
-
-    ${fixedGastos.length
-      ? `<div class="tx-list" style="margin-bottom:14px;">
-            ${fixedGastos
-        .map((g) => {
-          const sub = subMap.get(g.id_subcategoria);
-          const cat = sub ? catMap.get(sub.id_categoria) : null;
-          return `
-                  <div class="tx-item">
-                    <div class="tx-icon" style="background:${escapeHtml(cat?.color_hex || "#9327b4")};">
-                      ${renderIcon(cat?.icono || "repeat", 17)}
-                    </div>
-                    <div class="tx-body">
-                      <div class="tx-title">${escapeHtml(sub?.nombre || "Gasto fijo")}</div>
-                      <div class="tx-meta">${escapeHtml(g.fecha)}${g.descripcion ? ` · ${escapeHtml(g.descripcion)}` : ""}</div>
-                    </div>
-                    <div class="tx-amount expense">-${formatMoney(g.importe)}</div>
-                  </div>
-                `;
-        })
-        .join("")}
-          </div>`
-      : `<div class="card helper-note">Marca "Es gasto fijo" al guardar un gasto (alquiler, luz, gimnasio) para controlar tus compromisos mensuales.</div>`
-    }
-
-    <div class="divider"></div>
+    ${subTabsHtml}
+    <p class="helper-note" style="margin:0 0 10px;">
+      Toca cualquier categoría para ver sus gastos en <strong>${escapeHtml(getPeriodLabel())}</strong> o añade nuevas subcategorías.
+    </p>
     <div class="section-header">
       <h2 class="section-title">Categorías y subcategorías</h2>
       <button class="chip-btn primary" id="btn-add-categoria">${renderIcon("plus", 14)} Nueva</button>
@@ -1222,12 +1370,6 @@ function renderCatalogsTab() {
       <button class="chip-btn" id="btn-add-fuente">${renderIcon("plus", 14)} Nueva</button>
     </div>
     <div style="display:flex; flex-wrap:wrap; gap:6px;">${fuentesHtml}</div>
-    ${fixedIngresos.length
-      ? `<p class="helper-note" style="margin-top:10px;">Ingresos fijos este mes: ${fixedIngresos
-        .map((i) => `${escapeHtml(fueMap.get(i.id_fuente)?.nombre || "Ingreso")} (${formatMoneyCompact(i.importe)})`)
-        .join(", ")}</p>`
-      : ""
-    }
   `;
 }
 
@@ -1333,7 +1475,7 @@ function renderOverviewTab() {
  * MODALES: NUEVO / EDITAR GASTO, INGRESO, CATÁLOGOS, PERFIL Y SUPABASE
  * ============================================================================ */
 
-function openGastoModal({ preselectedCategoryId = null, existing = null } = {}) {
+function openGastoModal({ preselectedCategoryId = null, existing = null, defaultFixed = false } = {}) {
   const { catMap, subMap } = buildLookupMaps();
   const initialSub = existing ? subMap.get(Number(existing.id_subcategoria)) : null;
   let activeCatId = existing
@@ -1549,7 +1691,7 @@ function openGastoModal({ preselectedCategoryId = null, existing = null } = {}) 
 
         <div class="form-group">
           <label class="checkbox-row">
-            <input id="gasto-fijo" type="checkbox" ${existing?.es_gasto_fijo ? "checked" : ""} />
+            <input id="gasto-fijo" type="checkbox" ${existing ? (existing.es_gasto_fijo ? "checked" : "") : defaultFixed ? "checked" : ""} />
             <span>Marcar como gasto fijo mensual</span>
           </label>
         </div>
@@ -1816,9 +1958,14 @@ function openGastoModal({ preselectedCategoryId = null, existing = null } = {}) 
     });
 
     document.getElementById("btn-view-cat-tx")?.addEventListener("click", () => {
+      const cat = catMap.get(Number(activeCatId));
       closeModal();
       navigateToTab("transactions", {
-        txCategoryFilter: Number(activeCatId),
+        txEntityFilter: {
+          type: "categoria",
+          id: Number(activeCatId),
+          label: cat?.nombre || "Categoría"
+        },
         txFilter: "gastos"
       });
     });
@@ -2053,7 +2200,7 @@ function openIngresoModal(existing = null) {
     document.getElementById("btn-view-ingresos-tx")?.addEventListener("click", () => {
       closeModal();
       navigateToTab("transactions", {
-        txCategoryFilter: null,
+        txEntityFilter: null,
         txFilter: "ingresos"
       });
     });
@@ -2687,7 +2834,7 @@ function openUserSettingsModal() {
 
       document.getElementById("btn-go-catalogs")?.addEventListener("click", () => {
         closeModal();
-        navigateToTab("catalogs");
+        navigateToTab("catalogs", { catalogSubTab: "categorias" });
       });
       document.getElementById("btn-go-accounts")?.addEventListener("click", () => {
         closeModal();
@@ -2699,18 +2846,21 @@ function openUserSettingsModal() {
 }
 
 function navigateToTab(nextTab, extra = {}) {
-  const sameTab = state.tab === nextTab && !("txCategoryFilter" in extra);
+  const hasFilterChange = "txEntityFilter" in extra || "txFilter" in extra || "catalogSubTab" in extra;
+  const sameTab = state.tab === nextTab && !hasFilterChange;
   if (!sameTab) {
     state.tabHistory.push({
       tab: state.tab,
-      txCategoryFilter: state.txCategoryFilter,
-      txFilter: state.txFilter
+      txEntityFilter: state.txEntityFilter ? { ...state.txEntityFilter } : null,
+      txFilter: state.txFilter,
+      catalogSubTab: state.catalogSubTab
     });
     if (state.tabHistory.length > 20) state.tabHistory.shift();
   }
   state.tab = nextTab;
-  if ("txCategoryFilter" in extra) state.txCategoryFilter = extra.txCategoryFilter;
+  if ("txEntityFilter" in extra) state.txEntityFilter = extra.txEntityFilter;
   if ("txFilter" in extra) state.txFilter = extra.txFilter;
+  if ("catalogSubTab" in extra) state.catalogSubTab = extra.catalogSubTab;
   render();
 }
 
@@ -2718,11 +2868,12 @@ function goBackTab() {
   const prev = state.tabHistory.pop();
   if (prev) {
     state.tab = prev.tab;
-    state.txCategoryFilter = prev.txCategoryFilter;
-    state.txFilter = prev.txFilter;
+    state.txEntityFilter = prev.txEntityFilter || null;
+    state.txFilter = prev.txFilter || "all";
+    state.catalogSubTab = prev.catalogSubTab || "fijos";
   } else {
     state.tab = "categories";
-    state.txCategoryFilter = null;
+    state.txEntityFilter = null;
   }
   render();
 }
@@ -2808,14 +2959,15 @@ function bindActiveTabEvents() {
     );
     document.getElementById("btn-add-comercio")?.addEventListener("click", openComercioModal);
     document.getElementById("btn-add-vehiculo")?.addEventListener("click", openVehiculoModal);
+    bindEntityOpenButtons();
     bindDeleteButtons();
   }
 
   if (state.tab === "transactions") {
     document.getElementById("btn-tx-add-gasto")?.addEventListener("click", () => openGastoModal());
     document.getElementById("btn-tx-add-ingreso")?.addEventListener("click", () => openIngresoModal());
-    document.getElementById("btn-clear-cat-filter")?.addEventListener("click", () => {
-      state.txCategoryFilter = null;
+    document.getElementById("btn-clear-entity-filter")?.addEventListener("click", () => {
+      state.txEntityFilter = null;
       render();
     });
     document.querySelectorAll("[data-tx-filter]").forEach((btn) => {
@@ -2844,41 +2996,30 @@ function bindActiveTabEvents() {
       }
     });
 
-    document.querySelectorAll("[data-edit-id]").forEach((btn) => {
-      btn.addEventListener("click", () => {
-        const type = btn.dataset.editType;
-        const id = Number(btn.dataset.editId);
-        if (type === "gasto") {
-          const item = state.data.gastos.find((g) => g.id_gasto === id);
-          if (item) openGastoModal({ existing: item });
-        } else {
-          const item = state.data.ingresos.find((i) => i.id_ingreso === id);
-          if (item) openIngresoModal(item);
-        }
-      });
-    });
-
-    document.querySelectorAll("[data-del-tx-id]").forEach((btn) => {
-      btn.addEventListener("click", async () => {
-        const type = btn.dataset.delTxType;
-        const id = Number(btn.dataset.delTxId);
-        if (!confirm("¿Eliminar este movimiento?")) return;
-        try {
-          if (type === "gasto") {
-            await dataService.deleteRecord("gastos", "id_gasto", id);
-          } else {
-            await dataService.deleteRecord("ingresos", "id_ingreso", id);
-          }
-          showToast("Movimiento eliminado", "success");
-          await refreshData();
-        } catch (err) {
-          showToast(err.message, "error");
-        }
-      });
-    });
+    bindTxItemActions();
   }
 
   if (state.tab === "catalogs") {
+    document.querySelectorAll("[data-catalog-sub]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        state.catalogSubTab = btn.dataset.catalogSub;
+        render();
+      });
+    });
+    document.getElementById("btn-add-fixed-gasto")?.addEventListener("click", () =>
+      openGastoModal({ defaultFixed: true })
+    );
+    document.getElementById("btn-add-fixed-ingreso")?.addEventListener("click", () => openIngresoModal());
+    document.getElementById("btn-copy-prev-fixed")?.addEventListener("click", async (e) => {
+      const btn = e.currentTarget;
+      btn.disabled = true;
+      try {
+        await copyPrevFixedToSelectedMonth();
+      } catch (err) {
+        showToast(err.message || "No se pudieron copiar los fijos", "error");
+        btn.disabled = false;
+      }
+    });
     document.getElementById("btn-add-categoria")?.addEventListener("click", openNewCategoriaModal);
     document.getElementById("btn-add-fuente")?.addEventListener("click", () =>
       openSimpleNameModal("Nueva fuente de ingreso", "fuentes_ingreso", "id_fuente", "Ej. Clases particulares")
@@ -2891,8 +3032,130 @@ function bindActiveTabEvents() {
         });
       });
     });
+    bindEntityOpenButtons();
+    bindTxItemActions();
     bindDeleteButtons();
   }
+}
+
+function bindEntityOpenButtons() {
+  document.querySelectorAll("[data-open-entity-type]").forEach((el) => {
+    el.addEventListener("click", (e) => {
+      if (e.target.closest("button[data-del-id], button[data-add-sub-cat], .tx-actions")) return;
+      const type = el.dataset.openEntityType;
+      const id = Number(el.dataset.openEntityId);
+      const label = el.dataset.openEntityLabel || "Detalle";
+      if (!type || !Number.isFinite(id)) return;
+      navigateToTab("transactions", {
+        txEntityFilter: { type, id, label },
+        txFilter: type === "metodo" ? "all" : "gastos"
+      });
+    });
+  });
+}
+
+function bindTxItemActions() {
+  document.querySelectorAll("[data-edit-id]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const type = btn.dataset.editType;
+      const id = Number(btn.dataset.editId);
+      if (type === "gasto") {
+        const item = state.data.gastos.find((g) => g.id_gasto === id);
+        if (item) openGastoModal({ existing: item });
+      } else {
+        const item = state.data.ingresos.find((i) => i.id_ingreso === id);
+        if (item) openIngresoModal(item);
+      }
+    });
+  });
+
+  document.querySelectorAll("[data-del-tx-id]").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      const type = btn.dataset.delTxType;
+      const id = Number(btn.dataset.delTxId);
+      if (!confirm("¿Eliminar este movimiento?")) return;
+      try {
+        if (type === "gasto") {
+          await dataService.deleteRecord("gastos", "id_gasto", id);
+        } else {
+          await dataService.deleteRecord("ingresos", "id_ingreso", id);
+        }
+        showToast("Movimiento eliminado", "success");
+        await refreshData();
+      } catch (err) {
+        showToast(err.message, "error");
+      }
+    });
+  });
+}
+
+async function copyPrevFixedToSelectedMonth() {
+  const targetMonth = state.selectedMonth;
+  const prevMonth = shiftMonth(targetMonth, -1);
+  const [yStr, mStr] = targetMonth.split("-");
+  const maxDay = new Date(Number(yStr), Number(mStr), 0).getDate();
+
+  const buildTargetDate = (fecha) => {
+    const day = Number(String(fecha || "").slice(8, 10)) || 1;
+    const clamped = String(Math.min(day, maxDay)).padStart(2, "0");
+    return `${targetMonth}-${clamped}`;
+  };
+
+  const prevFixedGastos = filterByMetodo(state.data.gastos).filter(
+    (g) => g.es_gasto_fijo && String(g.fecha).startsWith(prevMonth)
+  );
+  const prevFixedIngresos = filterByMetodo(state.data.ingresos).filter(
+    (i) => i.es_ingreso_fijo && String(i.fecha).startsWith(prevMonth)
+  );
+
+  const curGastosKeys = new Set(
+    state.data.gastos
+      .filter((g) => g.es_gasto_fijo && String(g.fecha).startsWith(targetMonth))
+      .map((g) => `${g.id_subcategoria}|${Number(g.importe)}|${g.descripcion || ""}`)
+  );
+  const curIngresosKeys = new Set(
+    state.data.ingresos
+      .filter((i) => i.es_ingreso_fijo && String(i.fecha).startsWith(targetMonth))
+      .map((i) => `${i.id_fuente}|${Number(i.importe)}|${i.descripcion || ""}`)
+  );
+
+  let copied = 0;
+  for (const g of prevFixedGastos) {
+    const key = `${g.id_subcategoria}|${Number(g.importe)}|${g.descripcion || ""}`;
+    if (curGastosKeys.has(key)) continue;
+    await dataService.saveRecord("gastos", "id_gasto", {
+      importe: Number(g.importe),
+      id_subcategoria: Number(g.id_subcategoria),
+      id_metodo: Number(g.id_metodo),
+      fecha: buildTargetDate(g.fecha),
+      id_comercio: g.id_comercio ? Number(g.id_comercio) : null,
+      id_vehiculo: g.id_vehiculo ? Number(g.id_vehiculo) : null,
+      descripcion: g.descripcion || null,
+      es_gasto_fijo: true
+    });
+    copied += 1;
+  }
+
+  for (const i of prevFixedIngresos) {
+    const key = `${i.id_fuente}|${Number(i.importe)}|${i.descripcion || ""}`;
+    if (curIngresosKeys.has(key)) continue;
+    await dataService.saveRecord("ingresos", "id_ingreso", {
+      importe: Number(i.importe),
+      id_fuente: Number(i.id_fuente),
+      id_metodo: Number(i.id_metodo),
+      fecha: buildTargetDate(i.fecha),
+      descripcion: i.descripcion || null,
+      es_ingreso_fijo: true
+    });
+    copied += 1;
+  }
+
+  if (copied === 0) {
+    showToast("Todos los fijos del mes anterior ya estaban copiados", "info");
+    return;
+  }
+  showToast(`Copiados ${copied} movimientos fijos a ${formatMonthLabel(targetMonth)}`, "success");
+  await refreshData();
 }
 
 boot();
