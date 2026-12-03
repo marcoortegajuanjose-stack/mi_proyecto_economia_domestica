@@ -163,7 +163,7 @@ ORDER BY meses.periodo DESC;
 
 INSERT INTO categorias (user_id, nombre, icono, color_hex) VALUES 
 (NULL, 'Supermercado',      'shopping-cart', '#4A90E2'), -- Azul
-(NULL, 'Suministros Hogar', 'zap',           '#F5A623'), -- Naranja/Amarillo
+(NULL, 'Suministros Hogar', 'zap',           '#f0f19dff'), -- Naranja/Amarillo
 (NULL, 'Ocio y Cafeterías', 'ticket',        '#E883A8'), -- Rosa
 (NULL, 'Restaurantes',      'utensils',      '#3F51B5'), -- Índigo
 (NULL, 'Salud y Bienestar', 'heart-pulse',   '#7ED321'), -- Verde
